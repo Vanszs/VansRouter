@@ -46,7 +46,8 @@ const PNG_PROVIDERS = new Set([
   "grok-cli",
   "clinepass",
   "freebuff",
-  "mmf"
+  "mmf",
+  "nous"
 ]);
 
 /** `/providers/{id}.webp` (or .png) or null when previously failed. */

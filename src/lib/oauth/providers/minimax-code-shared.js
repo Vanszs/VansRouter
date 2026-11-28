@@ -18,7 +18,7 @@
 //        → {status: pending|slow_down|denied|expired} on 200, or a standard
 //          OAuth {error} body; success carries access/refresh_token + expires_in
 //
-// The framework contract (src/lib/oauth/providers/index.js pollForToken) wants
+// The framework contract (src/lib/oauth/providers.js pollForToken) wants
 // {ok, data} with data.access_token on success and data.error =
 // authorization_pending|slow_down while waiting.
 

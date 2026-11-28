@@ -43,7 +43,7 @@ export default {
   },
   oauth: {
     clientId: "mcode-public",
-    deviceUrl: "https://account.minimax.cn/oauth2/device/code",
+    deviceCodeUrl: "https://account.minimax.cn/oauth2/device/code",
     tokenUrl: "https://account.minimax.cn/oauth2/token",
     scope: "agent.default",
     audience: "agent-backend",

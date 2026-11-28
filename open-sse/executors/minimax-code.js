@@ -2,23 +2,24 @@ import { DefaultExecutor } from "./default.js";
 import { refreshMiniMaxCodeToken } from "../services/tokenRefresh.js";
 
 // MiniMax Code reports credit/quota exhaustion as 402/403 (and 429) with a
-// body that names the balance. chatCore treats 401/403 as refresh-and-retry
-// and 429 as switch-to-the-next-account, so a credits refusal left at 402/403
-// would keep retrying a half-spent account instead of failing over. The word
-// list is magpie's minimax plugin (answer()); a 403 that does NOT name the
-// balance passes through untouched — that one is a real auth refusal and the
-// refresh path should see it.
-const QUOTA_RE = /insufficient|balance|credit|quota|exhaust|limit|余额|积分|额度|不足|用完|上限/i;
+// body that names the balance. chatCore treats 401/403 as refresh-and-retry,
+// so a 403 that names the balance is remapped to 429 (switch account) instead
+// of burning a single-use refresh token. 402 already fails over with a longer
+// cooldown and must keep its billing_error classification; 429 is already the
+// account-loop signal. The word list is deliberately anchored to balance
+// terms: a bare "insufficient" or "limit" also appears in permission errors
+// ("insufficient permissions"), which must stay 403 and reach the refresh path.
+const QUOTA_RE = /balance|credit|quota|exhaust|余额|积分|额度|用完|上限/i;
 
 // Exported for tests — exercises the status/body matrix without network.
 export async function normalizeQuotaResponse(response) {
   const status = response?.status;
-  if (!response || (status !== 402 && status !== 403 && status !== 429)) return response;
+  if (!response || status !== 403) return response;
 
   const text = await response.text().catch(() => "");
-  // A 429 is already the right signal for the account loop — pass it through
-  // as-is. 402/403 that don't name the balance are auth failures — likewise.
-  if (status === 429 || !QUOTA_RE.test(text)) {
+  // A 403 that doesn't name the balance is a real auth refusal — pass it
+  // through so the refresh path can see it.
+  if (!QUOTA_RE.test(text)) {
     const headers = new Headers(response.headers);
     headers.delete("content-length");
     headers.delete("content-encoding");

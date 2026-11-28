@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Modal, Button, Input } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import { DEVICE_CODE_OAUTH_PROVIDERS } from "@/shared/constants/oauthProviders";
 
 /**
  * OAuth Modal Component
@@ -172,24 +173,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       setError(null);
 
       // Device code flow providers (must match oauth providers with flowType: "device_code")
-      const deviceCodeProviders = [
-        "github",
-        "qwen",
-        "kiro",
-        "kimi",
-        "kimi-coding",
-        "kilocode",
-        "codebuddy-cn",
-        "codebuddy-intl",
-        "qoder",
-        "grok-cli",
-        "freebuff",
-        "glm",
-        "nous",
-
-        "minimax-code",
-        "minimax-code-global",
-      ];
+      const deviceCodeProviders = DEVICE_CODE_OAUTH_PROVIDERS;
       if (deviceCodeProviders.includes(provider)) {
         setIsDeviceCode(true);
         setStep("waiting");

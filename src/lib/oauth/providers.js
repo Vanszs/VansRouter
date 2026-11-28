@@ -68,6 +68,10 @@ import antigravity from "./providers/antigravity.js";
 import kimchi from "./providers/kimchi.js";
 import freebuff from "./providers/freebuff.js";
 import glm from "./providers/glm.js";
+import muse from "./providers/muse.js";
+import nous from "./providers/nous.js";
+import minimaxCode from "./providers/minimax-code.js";
+import minimaxCodeGlobal from "./providers/minimax-code-global.js";
 
 export { extractCodexAccountInfo, fetchKiroProfileArn };
 
@@ -1491,6 +1495,10 @@ const PROVIDERS = {
 
   kimchi,
   glm,
+  muse,
+  nous,
+  "minimax-code": minimaxCode,
+  "minimax-code-global": minimaxCodeGlobal,
 };
 
 /**

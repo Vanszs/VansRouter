@@ -641,7 +641,7 @@ export async function GET(request, { params }) {
       // https://opencode.ai/zen/v1/models (issue #166).
       const validateUrl = PROVIDER_MEDIA[connection.provider]?.modelsFetcher?.url
         || deriveValidateUrl(regCfg);
-      if (validateUrl && connection.apiKey) {
+      if (validateUrl && (connection.apiKey || connection.accessToken)) {
         config = createOpenAIModelsConfig(validateUrl, regCfg);
       }
     }

@@ -262,23 +262,36 @@ describe("minimax-code executor quota normalization", () => {
     headers: { "content-type": "application/json" },
   });
 
-  it("rewrites 402/403 credits refusals to 429 rate_limit_error", async () => {
-    for (const status of [402, 403]) {
-      const res = await normalizeQuotaResponse(jsonResponse(status, {
-        error: { message: "积分不足，请充值或签到" },
-      }));
-      expect(res.status).toBe(429);
-      const v = await res.json();
-      expect(v.error.type).toBe("rate_limit_error");
-      expect(v.error.message).toContain("积分不足");
-    }
+  it("rewrites a 403 credits refusal to 429 rate_limit_error", async () => {
+    const res = await normalizeQuotaResponse(jsonResponse(403, {
+      error: { message: "积分不足，请充值或签到" },
+    }));
+    expect(res.status).toBe(429);
+    const v = await res.json();
+    expect(v.error.type).toBe("rate_limit_error");
+    expect(v.error.message).toContain("积分不足");
+  });
+
+  it("keeps 402 payment-required intact (billing classification, longer cooldown)", async () => {
+    const res = await normalizeQuotaResponse(jsonResponse(402, "额度已用完"));
+    expect(res.status).toBe(402);
+    expect(await res.text()).toContain("额度已用完");
   });
 
   it("matches balance words in English and raw Chinese bodies", async () => {
     const a = await normalizeQuotaResponse(jsonResponse(403, { message: "insufficient balance" }));
     expect(a.status).toBe(429);
-    const b = await normalizeQuotaResponse(jsonResponse(402, "额度已用完"));
+    const b = await normalizeQuotaResponse(jsonResponse(403, "额度已用完"));
     expect(b.status).toBe(429);
+  });
+
+  it("does not remap permission/limit refusals to rate limits", async () => {
+    for (const message of ["insufficient permissions for this model", "rate limit exceeded"]) {
+      const res = await normalizeQuotaResponse(jsonResponse(403, { error: { message } }));
+      expect(res.status).toBe(403);
+      const v = await res.json();
+      expect(v.error.message).toBe(message);
+    }
   });
 
   it("passes a real 403 auth refusal through with its status intact", async () => {

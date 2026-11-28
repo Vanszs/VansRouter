@@ -149,4 +149,32 @@ export const OAUTH_TEST_CONFIG = {
     refreshable: true,
     useApiKey: true,
   },
+  // MiniMax Code — Claude-format messages endpoint; max_tokens 1 keeps the
+  // probe cheap. A 402 means the sign-in is valid but credits are spent.
+  "minimax-code": {
+    url: PROVIDERS["minimax-code"]?.baseUrl || "https://agent.minimax.cn/mavis/api/v1/llm/v1/messages",
+    method: "POST",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { "Content-Type": "application/json", "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: "MiniMax-M3", max_tokens: 1, messages: [{ role: "user", content: "ping" }] }),
+    acceptStatuses: [402],
+    softFailMessage: {
+      402: "Connected, but MiniMax Code credits are exhausted. Add credits to continue.",
+    },
+    refreshable: true,
+  },
+  "minimax-code-global": {
+    url: PROVIDERS["minimax-code-global"]?.baseUrl || "https://agent.minimax.io/mavis/api/v1/llm/v1/messages",
+    method: "POST",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { "Content-Type": "application/json", "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: "MiniMax-M3", max_tokens: 1, messages: [{ role: "user", content: "ping" }] }),
+    acceptStatuses: [402],
+    softFailMessage: {
+      402: "Connected, but MiniMax Code credits are exhausted. Add credits to continue.",
+    },
+    refreshable: true,
+  },
 };
