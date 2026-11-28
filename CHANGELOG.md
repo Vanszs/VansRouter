@@ -1,3 +1,32 @@
+# v0.92.8 (2026-11-28)
+
+Repairs the OAuth wiring for the providers shipped in #181 and fixes the correctness issues found in the follow-up audit.
+
+## Provider OAuth
+
+- Registered `nous`, `minimax-code`, `minimax-code-global`, and `muse` in the live OAuth registry (`src/lib/oauth/providers.js`). The OAuth API route imports `@/lib/oauth/providers`, which resolves to that file; the PR had added the new providers only to `src/lib/oauth/providers/index.js`, so every connect attempt returned HTTP 500 `Unknown provider: nous|minimax-code|minimax-code-global`. This is the fix for the report on #181.
+- Deleted `src/lib/oauth/providers/index.js`: it was imported by nothing and 19 of its local imports did not exist. The per-provider handlers it referenced remain in place.
+- Device-code polling now forwards `extraData` in the generic PKCE branch, so MiniMax Code's user-code variant (device-code responses without a `device_code`) can complete the flow.
+- The OAuth modal's device-code list is now the shared `src/shared/constants/oauthProviders.js` constant and includes `muse`. A new invariant test asserts every listed provider resolves through the live registry.
+
+## Reliability & Compatibility
+
+- Provider "Test All" now supports `minimax-code` / `minimax-code-global`; expired tokens refresh through the canonical `refreshProviderCredentials` path instead of the hand-rolled fallback.
+- Models listing accepts OAuth-only connections (`apiKey || accessToken`), fixing the 400 on MiniMax Code.
+- MiniMax Code usage requests honor the per-connection proxy; requests without a connection proxy keep using bare fetch so the global proxy patch still applies.
+- MiniMax quota normalization now remaps only a 403 that names the balance. `insufficient permissions` stays 403 and reaches the refresh path; 402 keeps its `billing_error` classification and longer cooldown.
+- Thinking normalization preserves `output_config.format` (structured output/json schema) while rewriting `output_config.effort`.
+- OpenAI-compatible nodes resolve the target format from the stored `providerSpecificData.apiType`, so editing a node between `chat` and `responses` no longer sends a body that disagrees with the URL.
+- Provider icons serve the shipped `nous.png`; MiniMax Code registries use the canonical `oauth.deviceCodeUrl` key.
+- Removed two no-op MiniMax M3.1 thinking-level rows and bounded the refresh-dedup cache (500 entries plus a TTL sweep) so rotated refresh tokens are not retained for the process lifetime.
+
+## Tests
+
+- New `tests/unit/oauth-provider-wiring.test.js` (fails before this change with `Unknown provider: nous`), `tests/unit/thinking-output-config.test.js`, and `tests/unit/openai-compatible-target-format.test.js`.
+- Updated `tests/unit/minimax-code.test.js` for the 402/403 split and permission-error passthrough.
+- `pnpm test`: **5628 passed**, 123 skipped, 1 todo (5752 total). `pnpm run test:server`: **2/2**. `pnpm lint:undef`: clean. `pnpm run lint`: **0 errors** (308 pre-existing warnings). `pnpm run build`: pass.
+- No live provider OAuth handshake was performed (no provider credentials in this environment); the fix is verified at the registry, route-branch, and unit level.
+
 # v0.92.7 (2026-11-28)
 
 Security hardening and release-pipeline fixes from the open-PR audit, plus white-box coverage for the OpenCode WARP rotation.
