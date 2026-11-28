@@ -258,7 +258,13 @@ function stripAll(body) {
   delete body.thinkingConfig;
   delete body.enable_thinking;
   delete body.thinking_budget;
-  delete body.output_config;
+  // output_config also carries `format` (structured output / json_schema) for
+  // Anthropic pass-through. Strip only the thinking knob, never the whole
+  // object, or a reasoning request silently loses its JSON schema.
+  if (body.output_config && typeof body.output_config === "object") {
+    delete body.output_config.effort;
+    if (!Object.keys(body.output_config).length) delete body.output_config;
+  }
   if (body.generationConfig) delete body.generationConfig.thinkingConfig;
   if (body.request?.generationConfig) delete body.request.generationConfig.thinkingConfig;
   if (body.params && typeof body.params === "object") {
@@ -311,9 +317,12 @@ function applyFormat(fmt, body, cfg, caps, supportedLevels, display, model = "",
       else delete body.thinking;
       // xhigh is model-gated (Opus/Sonnet 4.6 reject it) — clamp when not advertised.
       // Claude effort has no "minimal" (always-on models clamp "none" to it).
-      body.output_config = { effort: level === "auto" ? "high"
-        : level === "minimal" ? "low"
-        : level === "xhigh" && !supportedLevels?.includes("xhigh") ? "high" : level };
+      body.output_config = {
+        ...(body.output_config && typeof body.output_config === "object" ? body.output_config : {}),
+        effort: level === "auto" ? "high"
+          : level === "minimal" ? "low"
+          : level === "xhigh" && !supportedLevels?.includes("xhigh") ? "high" : level,
+      };
       break;
     }
     case "claude-budget": {

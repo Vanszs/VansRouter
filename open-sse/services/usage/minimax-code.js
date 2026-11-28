@@ -8,6 +8,7 @@
 // path+query, body and now, and `x-signature` md5(ts + secret [+ body]).
 
 import { createHash } from "node:crypto";
+import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 
 const SIGN_SECRET = "I*7Cf%WZ#S&%1RlZJ&C2";
 
@@ -69,7 +70,13 @@ function checked(env, what) {
 
 async function accountCall(site, path, opts, what) {
   const { url, init } = signedAccountRequest(site, path, opts);
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15000) });
+  const request = { ...init, signal: AbortSignal.timeout(15000) };
+  // Per-connection proxy when configured; otherwise the global fetch patch
+  // (open-sse/index.js) already honors env proxies. Keep bare fetch here so
+  // tests can stub globalThis.fetch.
+  const res = opts.proxyOptions
+    ? await proxyAwareFetch(url, request, opts.proxyOptions)
+    : await fetch(url, request);
   if (res.status === 401 || res.status === 403) throw new AccountRefused(`${what}: the sign-in was refused (HTTP ${res.status})`);
   if (!res.ok) throw new Error(`${what}: HTTP ${res.status}`);
   let env;
@@ -81,8 +88,8 @@ async function accountCall(site, path, opts, what) {
 }
 
 /** Who the account is: realUserID, email, name (best-effort). */
-export async function getMiniMaxCodeIdentity(site, access) {
-  const env = await accountCall(site, "/v1/api/user/info", { access }, "account");
+export async function getMiniMaxCodeIdentity(site, access, proxyOptions = null) {
+  const env = await accountCall(site, "/v1/api/user/info", { access, proxyOptions }, "account");
   const d = obj(env.data);
   const u = obj(d?.userInfo) ?? obj(d?.user_info) ?? obj(env.userInfo) ?? obj(env.user_info);
   const id = str(u, "realUserID") ?? str(u, "real_user_id");
@@ -113,10 +120,10 @@ export function parseMembership(e) {
 }
 
 /** The account's plan and credits: its own workspace (type 0), then the membership API. */
-export async function getMiniMaxCodeMembership(site, access, userID) {
+export async function getMiniMaxCodeMembership(site, access, userID, proxyOptions = null) {
   let ws;
   try {
-    const env = await accountCall(site, "/matrix/api/v1/user/get_user_extra_info", { access, userID, body: {} }, "workspace");
+    const env = await accountCall(site, "/matrix/api/v1/user/get_user_extra_info", { access, userID, body: {}, proxyOptions }, "workspace");
     const list = Array.isArray(env.workspaces) ? env.workspaces : Array.isArray(env.data?.workspaces) ? env.data.workspaces : [];
     for (const w of list) {
       if (num(w?.workspace_type) !== 0) continue;
@@ -142,11 +149,13 @@ export async function getMiniMaxCodeMembership(site, access, userID) {
 }
 
 /** Read the M Plan's rate windows from coding_plan/remains (plain Bearer). */
-export async function getMiniMaxPlanWindows(site, access, group) {
-  const res = await fetch(`${site.platform}/v1/api/openplatform/coding_plan/remains`, {
+export async function getMiniMaxPlanWindows(site, access, group, proxyOptions = null) {
+  const url = `${site.platform}/v1/api/openplatform/coding_plan/remains`;
+  const init = {
     headers: { Accept: "application/json", Authorization: `Bearer ${access}`, ...(group ? { "X-Group-Id": group } : {}) },
     signal: AbortSignal.timeout(15000),
-  });
+  };
+  const res = proxyOptions ? await proxyAwareFetch(url, init, proxyOptions) : await fetch(url, init);
   if (!res.ok) throw new Error(`M Plan: HTTP ${res.status}`);
   return parsePlanWindows(await res.json().catch(() => null));
 }
@@ -202,16 +211,17 @@ export function parsePlanWindows(body) {
 export async function getMiniMaxCodeUsage(connection) {
   const site = SITES[connection.provider];
   const access = connection.accessToken;
+  const proxyOptions = connection.proxyOptions || null;
   if (!site || !access) return { message: `Usage API not implemented for ${connection.provider}` };
 
   try {
     let userID = str(connection.providerSpecificData || {}, "realUserID");
     let who = null;
     if (!userID) {
-      who = await getMiniMaxCodeIdentity(site, access);
+      who = await getMiniMaxCodeIdentity(site, access, proxyOptions);
       userID = who.realUserID;
     }
-    const m = await getMiniMaxCodeMembership(site, access, userID);
+    const m = await getMiniMaxCodeMembership(site, access, userID, proxyOptions);
 
     const quotas = {};
     if (m.balance !== undefined) {
@@ -225,7 +235,7 @@ export async function getMiniMaxCodeUsage(connection) {
     }
     if (m.hasTokenPlan && m.opGroupId) {
       try {
-        for (const w of await getMiniMaxPlanWindows(site, access, m.opGroupId)) {
+        for (const w of await getMiniMaxPlanWindows(site, access, m.opGroupId, proxyOptions)) {
           quotas[w.name] = w;
         }
       } catch (e) {

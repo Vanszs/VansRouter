@@ -139,7 +139,8 @@ async function refreshOAuthToken(connection) {
       return { accessToken: data.access_token, expiresIn: data.expires_in, refreshToken: data.refresh_token || refreshToken };
     }
 
-    if (provider === "codex" || provider === "grok-cli" || provider === "xai" || provider === "nous") {
+    if (provider === "codex" || provider === "grok-cli" || provider === "xai" || provider === "nous"
+      || provider === "minimax-code" || provider === "minimax-code-global") {
       return await refreshProviderCredentials(provider, connection, console);
     }
 
