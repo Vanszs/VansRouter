@@ -1,6 +1,6 @@
 {
   "name": "vansrouter",
-  "version": "0.92.8",
+  "version": "0.92.9",
   "description": "Vansrouter CLI - Start and manage Vansrouter server",
   "engines": {
     "node": ">=22.5.0"
