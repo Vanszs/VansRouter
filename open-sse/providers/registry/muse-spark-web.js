@@ -2,10 +2,10 @@ export default {
   id: "muse-spark-web",
   priority: 150,
   alias: "muse-spark-web",
-  aliases: [
-    "muse",
-  ],
-  uiAlias: "muse",
+  // "muse" belongs to the Meta Model API provider; this cookie/web variant is
+  // addressed by its own id. Reusing the alias made the picker emit
+  // `muse/muse-spark` and route it to the wrong provider.
+  uiAlias: "muse-spark-web",
   display: {
     name: "Muse Spark Web (Meta AI)",
     icon: "psychology",

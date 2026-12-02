@@ -11,10 +11,17 @@ const MEDIA_ONLY_ALIASES = {
 };
 
 const ALIAS_TO_PROVIDER_ID = { ...MEDIA_ONLY_ALIASES };
+// Aliases first, ids last. A provider id must never be shadowed by another
+// provider's alias, otherwise resolution depends on registry import order.
 for (const entry of REGISTRY) {
-  ALIAS_TO_PROVIDER_ID[entry.id] = entry.id;
   if (entry.alias) ALIAS_TO_PROVIDER_ID[entry.alias] = entry.id;
   for (const a of entry.aliases || []) ALIAS_TO_PROVIDER_ID[a] = entry.id;
+  // The dashboard emits `${uiAlias}/${modelId}`, so the same token must resolve
+  // here. Omitting it made a picker-visible model 404 at the SSE layer.
+  if (entry.uiAlias) ALIAS_TO_PROVIDER_ID[entry.uiAlias] = entry.id;
+}
+for (const entry of REGISTRY) {
+  ALIAS_TO_PROVIDER_ID[entry.id] = entry.id;
 }
 
 const BUILTIN_MODEL_ALIASES = {
