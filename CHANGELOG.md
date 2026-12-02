@@ -1,3 +1,29 @@
+# v0.92.9 (2026-12-02)
+
+Fixes the provider-resolution and OAuth-reporting defects behind #212 and #213, and hides the discontinued MiMo Free channel. OpenCode Free's upstream 429 is not addressed here (see below).
+
+## Provider Resolution (#213)
+
+- `open-sse/services/model.js` now derives the alias map from `uiAlias` as well as `alias`/`aliases`, and applies provider ids in a second pass so a provider id can never be shadowed by another provider's alias. Before this, the dashboard emitted `${uiAlias}/${model}` strings that the SSE layer could not resolve: `pa/perplexity/sonar`, `voyage/voyage-3-large`, and `a6/gpt-5.6-sol` all failed to reach their provider.
+- `muse-spark-web` no longer claims the `muse` alias (`uiAlias: "muse"` and `aliases: ["muse"]` removed). The picker now emits `muse-spark-web/muse-spark`; `muse/muse-spark` continues to resolve to the Meta Model API provider, as before. The collision was the cause of the phantom model in the #213 report.
+- Compatibility: saved model strings that used `muse/muse-spark` for the web provider need to be re-selected as `muse-spark-web/muse-spark`; ACL entries that stored `"muse"` for the web provider likewise need re-selection. No previously-working resolution target changed.
+
+## MiMo Free (#213)
+
+- `mimo-free` is now `hidden: true` and no longer opts into `liveCatalog`. Xiaomi ended the free MiMo channel and every `/api/free-ai/*` path answers 404. Hiding is a catalog-only decision: `resolveProviderAlias("mimo-free")` and existing `mmf` connections keep working, but the provider no longer appears in the LLM picker, ACL list, or free-tier catalog.
+
+## Provider OAuth (#212)
+
+- Device-code polling (`src/lib/oauth/providers.js`) catches a failing `postExchange` and returns `{ success: false, error: "exchange_failed", errorDescription, fatal: true }` instead of throwing. For Muse this is the API-key mint that runs after the grant; the device code is one-shot, so re-polling could never recover and the modal spun until the 600 s deadline. The poll route now returns 200 with `fatal: true`, which the modal treats as terminal. The pending contract and the success path are unchanged.
+
+## Tests
+
+- New `tests/unit/provider-alias-resolution.test.js` asserts, registry-wide, that every provider id resolves to itself, every visible provider's picker alias round-trips through `parseModel`, no token is claimed by two providers, and `muse`/`muse-spark-web` stay separate (#213).
+- New `tests/unit/oauth-postexchange-fatal.test.js` covers the fatal contract: a failed mint returns `fatal: true`, `authorization_pending` is still `pending`, and a successful mint is untouched.
+- Updated `tests/unit/mimo-free.test.js` and `tests/unit/muse-spark-provider.test.js` for the catalog and alias changes.
+- Focused suites: **57/57** pass. `pnpm test`: **5637 passed**, 123 skipped, 1 todo (5761 total). `pnpm run build`: pass.
+- Not verified live: the Muse key mint needs an active subscription; OpenCode Free still returns 429 `FreeUsageLimitError` from this host across `/zen/v1` and `/inference/v1` with and without TLS impersonation, so its upstream transport is intentionally unchanged in this release.
+
 # v0.92.8 (2026-11-28)
 
 Repairs the OAuth wiring for the providers shipped in #181 and fixes the correctness issues found in the follow-up audit.
