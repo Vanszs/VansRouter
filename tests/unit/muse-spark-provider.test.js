@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { PROVIDERS, PROVIDER_MODELS } from "../../open-sse/providers/index.js";
 import { getExecutor } from "../../open-sse/executors/index.js";
+import { parseModel } from "../../open-sse/services/model.js";
 
 describe("Muse Spark Web provider", () => {
   const muse = REGISTRY.find((e) => e.id === "muse-spark-web");
@@ -12,7 +13,15 @@ describe("Muse Spark Web provider", () => {
     expect(muse.category).toBe("webCookie");
     expect(muse.transport.baseUrl).toBe("https://www.meta.ai/api/graphql");
     expect(muse.alias).toBe("muse-spark-web");
-    expect(muse.aliases).toContain("muse");
+    // "muse" is the Meta Model API provider; reusing it here routed the
+    // picker-visible `muse/muse-spark` to a connection-less provider (#213).
+    expect(muse.uiAlias).toBe("muse-spark-web");
+    expect(muse.aliases || []).not.toContain("muse");
+  });
+
+  it("resolves its own model ids back to this provider (#213)", () => {
+    expect(parseModel("muse-spark-web/muse-spark").provider).toBe("muse-spark-web");
+    expect(parseModel("muse/muse-spark").provider).toBe("muse");
   });
 
   it("builds into the runtime PROVIDERS map with the muse-spark-web format", () => {
