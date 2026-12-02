@@ -21,7 +21,9 @@ import { MimoFreeExecutor, __test__ } from "../../open-sse/executors/mimo-free.j
 import { getExecutor } from "../../open-sse/executors/index.js";
 import { PROVIDERS } from "../../open-sse/config/providers.js";
 import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS } from "../../open-sse/config/providerModels.js";
-import { FREE_PROVIDERS } from "../../src/shared/constants/providers.js";
+import { FREE_PROVIDERS, getProvidersByKind } from "../../src/shared/constants/providers.js";
+import REGISTRY from "../../open-sse/providers/registry/index.js";
+import { resolveProviderAlias } from "../../open-sse/services/model.js";
 
 const {
   generateFingerprint, generateSessionId, bootstrapJwt, resetJwtCache, parseJwtExp,
@@ -246,5 +248,15 @@ describe("MiMo Free provider registration", () => {
   it("lists mimo-free in the dashboard FREE_PROVIDERS catalog", () => {
     expect(FREE_PROVIDERS["mimo-free"]?.alias).toBe("mmf");
     expect(FREE_PROVIDERS["mimo-free"]?.noAuth).toBe(true);
+  });
+
+  it("is hidden now that Xiaomi ended the free channel (#213)", () => {
+    const entry = REGISTRY.find((candidate) => candidate.id === "mimo-free");
+    expect(entry.hidden).toBe(true);
+    expect(entry.liveCatalog).toBeUndefined();
+    // Hiding is a catalog decision: the id still resolves for existing clients.
+    expect(resolveProviderAlias("mimo-free")).toBe("mimo-free");
+    // ...but the dashboard must stop offering it in the LLM picker.
+    expect(getProvidersByKind("llm").some((provider) => provider.id === "mimo-free")).toBe(false);
   });
 });

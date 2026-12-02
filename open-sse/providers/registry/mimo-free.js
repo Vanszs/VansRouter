@@ -1,5 +1,8 @@
+// Xiaomi ended the free MiMo channel ("MiMo free API service has ended");
+// every /api/free-ai/* path answers 404. Hidden until a replacement is wired.
 export default {
   id: "mimo-free",
+  hidden: true,
   priority: 50,
   hasFree: true,
   alias: "mmf",
@@ -20,6 +23,5 @@ export default {
     { id: "mimo-auto", name: "MiMo Auto" },
   ],
   modelsFetcher: { url: "https://models.dev/api.json", type: "mimo-free" },
-  liveCatalog: true,
   passthroughModels: true,
 };
