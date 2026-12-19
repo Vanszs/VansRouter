@@ -13,6 +13,8 @@ const MODAL_SIZES = {
   full: "max-w-4xl",
 };
 
+let scrollLockCount = 0;
+
 export default function Modal({
   isOpen,
   onClose,
@@ -32,15 +34,13 @@ export default function Modal({
   });
 
   useEffect(() => {
-    const wasLocked = document.documentElement.classList.contains("lg-scroll-locked");
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-      document.documentElement.classList.add("lg-scroll-locked");
-    } else if (!wasLocked) {
-      document.body.style.overflow = "";
-    }
+    if (!isOpen) return;
+    scrollLockCount += 1;
+    document.body.style.overflow = "hidden";
+    document.documentElement.classList.add("lg-scroll-locked");
     return () => {
-      if (!wasLocked) {
+      scrollLockCount = Math.max(0, scrollLockCount - 1);
+      if (scrollLockCount === 0) {
         document.body.style.overflow = "";
         document.documentElement.classList.remove("lg-scroll-locked");
       }

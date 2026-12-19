@@ -124,10 +124,15 @@ export async function handleChat(request, clientRawRequest = null) {
 
   const compactModel = getClaudeCompactModel(clientRawRequest, body);
   // This per-client preference is private to the gateway, including on normal turns.
-  if (clientRawRequest.headers?.[CLAUDE_COMPACT_HEADER] !== undefined) {
-    const headers = { ...clientRawRequest.headers };
-    delete headers[CLAUDE_COMPACT_HEADER];
-    clientRawRequest = { ...clientRawRequest, headers };
+  if (clientRawRequest?.headers) {
+    const compactHeaderKeys = Object.keys(clientRawRequest.headers).filter(
+      (k) => k.toLowerCase() === CLAUDE_COMPACT_HEADER
+    );
+    if (compactHeaderKeys.length > 0) {
+      const headers = { ...clientRawRequest.headers };
+      for (const k of compactHeaderKeys) delete headers[k];
+      clientRawRequest = { ...clientRawRequest, headers };
+    }
   }
 
   // Count messages (support both messages[] and input[] formats)
