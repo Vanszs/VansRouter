@@ -138,41 +138,40 @@ export default function TokenSaverClient() {
   }, [localeHydrated, settingsLoaded, cavemanLevel, effectiveCavemanLevel]);
 
   const handleRtkEnabled = async (value) => {
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rtkEnabled: value }),
-      });
-      if (res.ok) setRtkEnabledState(value);
-    } catch (error) {
-      console.log("Error updating rtkEnabled:", error);
-    }
+    const prev = rtkEnabled;
+    setRtkEnabledState(value);
+    const ok = await patchSetting({ rtkEnabled: value });
+    if (!ok) setRtkEnabledState(prev);
   };
 
-  const handleCavemanEnabled = (value) => {
+  const handleCavemanEnabled = async (value) => {
+    const prev = cavemanEnabled;
     setCavemanEnabled(value);
-    patchSetting({ cavemanEnabled: value });
+    if (!(await patchSetting({ cavemanEnabled: value }))) setCavemanEnabled(prev);
   };
 
-  const handleCavemanLevel = (level) => {
+  const handleCavemanLevel = async (level) => {
+    const prev = cavemanLevel;
     setCavemanLevel(level);
-    patchSetting({ cavemanLevel: level });
+    if (!(await patchSetting({ cavemanLevel: level }))) setCavemanLevel(prev);
   };
 
-  const handlePonytailEnabled = (value) => {
+  const handlePonytailEnabled = async (value) => {
+    const prev = ponytailEnabled;
     setPonytailEnabled(value);
-    patchSetting({ ponytailEnabled: value });
+    if (!(await patchSetting({ ponytailEnabled: value }))) setPonytailEnabled(prev);
   };
 
-  const handlePonytailLevel = (level) => {
+  const handlePonytailLevel = async (level) => {
+    const prev = ponytailLevel;
     setPonytailLevel(level);
-    patchSetting({ ponytailLevel: level });
+    if (!(await patchSetting({ ponytailLevel: level }))) setPonytailLevel(prev);
   };
 
-  const handleReaAllowEnabled = (value) => {
+  const handleReaAllowEnabled = async (value) => {
+    const prev = reaAllowEnabled;
     setReaAllowEnabled(value);
-    patchSetting({ reaAllowEnabled: value });
+    if (!(await patchSetting({ reaAllowEnabled: value }))) setReaAllowEnabled(prev);
   };
 
   const togglePendingExtra = (extra) => {
@@ -208,9 +207,12 @@ export default function TokenSaverClient() {
     });
   };
 
-  const updateGuard = (key, value) => {
-    setGuards((prev) => ({ ...prev, [key]: value }));
-    patchSetting({ [`${key}Enabled`]: value });
+  const updateGuard = async (key, value) => {
+    const prev = guards[key];
+    setGuards((current) => ({ ...current, [key]: value }));
+    if (!(await patchSetting({ [`${key}Enabled`]: value }))) {
+      setGuards((current) => ({ ...current, [key]: prev }));
+    }
   };
 
   const handleHeadroomTimeoutBlur = () => {

@@ -53,7 +53,8 @@ const MODEL_TYPE_TO_KIND = {
 };
 
 const LIVE_MODEL_RESOLVERS = {
-  minimax: (conn) => resolveMiniMaxModels(conn),
+  minimax: (conn) => resolveMiniMaxModels(conn, fetch, "minimax"),
+  "minimax-cn": (conn) => resolveMiniMaxModels(conn, fetch, "minimax-cn"),
   // CommandCode's catalog is public and account-independent; the connection only
   // has to exist and be active.
   commandcode: async () => {
@@ -684,7 +685,7 @@ async function buildConnectedProviderIds(providerId, conn, kindFilter, customMod
 
   const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
   for (const modelId of mergedModelIds) {
-    if (providerInfo?.modelsFetcher?.type === "opencode-free" && !OPENCODE_FREE_MODEL_IDS.has(modelId)) continue;
+    if (providerInfo?.modelsFetcher?.type === "opencode-free" && !OPENCODE_FREE_MODEL_IDS.has(modelId) && staticModelKindById.get(modelId) !== "systemone") continue;
     const customKind = customModelKindById.get(modelId);
     const kind = staticModelKindById.get(modelId) || customKind || inferKindFromUnknownModelId(modelId);
     const allowAsLlm = kind === "imageToText" && kindFilter.has(LLM_KIND);
@@ -750,7 +751,7 @@ async function buildFreeProviderIds(providerId, providerInfo, kindFilter, custom
     ? aliasModelIds.filter((id) => OPENCODE_FREE_MODEL_IDS.has(id))
     : aliasModelIds;
   const safeStaticIds = isOpenCodeFree
-    ? modelIds.filter((id) => OPENCODE_FREE_MODEL_IDS.has(id))
+    ? modelIds.filter((id) => OPENCODE_FREE_MODEL_IDS.has(id) || staticModelKindById.get(id) === "systemone")
     : modelIds;
   const safeCustomModelIds = isOpenCodeFree
     ? customModelIds.filter((id) => OPENCODE_FREE_MODEL_IDS.has(id))
@@ -814,7 +815,7 @@ export async function buildModelsList(kindFilter, options = {}) {
     const cachedDbModels = await getCachedProviderModels();
     if (cachedDbModels.length > 0) {
       for (const model of cachedDbModels) {
-        if (model.id?.startsWith("oc/") && !OPENCODE_FREE_MODEL_IDS.has(model.id.slice(3))) continue;
+        if (model.id?.startsWith("oc/") && !OPENCODE_FREE_MODEL_IDS.has(model.id.slice(3)) && model.kind !== "systemone") continue;
         if (!seen.has(model.id)) {
           seen.add(model.id);
           dedupedModels.push(model);

@@ -1,3 +1,5 @@
+import { authorizeModalityRequest } from "@/sse/services/auth.js";
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -73,6 +75,9 @@ export function estimateAnthropicInputTokens(body = {}) {
  * POST /v1/messages/count_tokens - Mock token count response
  */
 export async function POST(request) {
+  const auth = await authorizeModalityRequest(request, { allowInternal: true, corsHeaders: CORS_HEADERS });
+  if (auth.error) return auth.error;
+
   let body;
   try {
     body = await request.json();

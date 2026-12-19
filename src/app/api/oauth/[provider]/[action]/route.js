@@ -97,9 +97,10 @@ export async function GET(request, { params }) {
       if (!proxy) {
         return NextResponse.json({ error: `Proxy only supported for ${SUPPORTED_PROXY_PROVIDERS}` }, { status: 400 });
       }
-      const appPort = searchParams.get("app_port");
-      if (!appPort) {
-        return NextResponse.json({ error: "Missing app_port" }, { status: 400 });
+      const appPortRaw = searchParams.get("app_port");
+      const appPortNum = Number(appPortRaw);
+      if (!appPortRaw || !Number.isInteger(appPortNum) || appPortNum < 1 || appPortNum > 65535) {
+        return NextResponse.json({ error: "Invalid app_port" }, { status: 400 });
       }
       const state = searchParams.get("state");
       const codeVerifier = searchParams.get("code_verifier");
@@ -109,7 +110,7 @@ export async function GET(request, { params }) {
       const meta = (nonce || clientId)
         ? { ...(nonce ? { nonce } : {}), ...(clientId ? { clientId } : {}) }
         : undefined;
-      const result = await proxy.startProxy(Number(appPort));
+      const result = await proxy.startProxy(appPortNum);
       let serverSide = false;
       if (result.success && state && codeVerifier && redirectUri) {
         serverSide = proxy.registerSession({ state, codeVerifier, redirectUri, meta });
@@ -129,9 +130,9 @@ export async function GET(request, { params }) {
       const session = proxy.getSessionStatus(state);
       if (!session) return NextResponse.json({ status: "unknown" });
       if (session.status === "done" || session.status === "error") {
-        const payload = { ...session };
+        const { codeVerifier: _cv, nonce: _n, meta: _meta, ...safeSession } = session;
         proxy.clearSession(state);
-        return NextResponse.json(payload);
+        return NextResponse.json(safeSession);
       }
       return NextResponse.json({ status: session.status });
     }

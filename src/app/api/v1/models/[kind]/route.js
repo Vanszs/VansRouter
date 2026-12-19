@@ -11,6 +11,7 @@ const KIND_SLUG_MAP = {
   "embedding": ["embedding"],
   "video": ["video"],
   "image-to-text": ["imageToText"],
+  "systemone": ["systemone"],
   "web": ["webSearch", "webFetch"],
 };
 
@@ -71,6 +72,7 @@ export async function GET(request, { params }) {
         }
       }
       data = data.filter((model) => {
+        if (model.kind && !isKindAllowed(apiKeyInfo, model.kind)) return false;
         const isCombo = model.owned_by === "combo";
         const key = isCombo
           ? `combo:${stripComboPrefix(model.id)}`

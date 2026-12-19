@@ -362,16 +362,9 @@ export default function APIPageClient() {
   };
 
   const handleRtkEnabled = async (value) => {
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rtkEnabled: value }),
-      });
-      if (res.ok) setRtkEnabledState(value);
-    } catch (error) {
-      console.log("Error updating rtkEnabled:", error);
-    }
+    const prev = rtkEnabled;
+    setRtkEnabledState(value);
+    if (!(await patchSetting({ rtkEnabled: value }))) setRtkEnabledState(prev);
   };
 
   const patchSetting = async (patch) => {
@@ -394,16 +387,22 @@ export default function APIPageClient() {
     }
   };
 
-  const handleCavemanEnabled = (value) => {
+  const handleCavemanEnabled = async (value) => {
+    const prev = cavemanEnabled;
     setCavemanEnabled(value);
-    patchSetting({ cavemanEnabled: value });
+    if (!(await patchSetting({ cavemanEnabled: value }))) setCavemanEnabled(prev);
   };
 
-  const handleHeadroomEnabled = (value) => {
+  const handleHeadroomEnabled = async (value) => {
+    const prevEnabled = headroomEnabled;
+    const prevUrl = headroomUrl;
     const nextUrl = headroomUrl.trim() || "http://localhost:8787";
     setHeadroomUrl(nextUrl);
     setHeadroomEnabled(value);
-    patchSetting({ headroomEnabled: value, headroomUrl: nextUrl });
+    if (!(await patchSetting({ headroomEnabled: value, headroomUrl: nextUrl }))) {
+      setHeadroomEnabled(prevEnabled);
+      setHeadroomUrl(prevUrl);
+    }
   };
 
   const handleHeadroomUrlBlur = async () => {
@@ -413,9 +412,12 @@ export default function APIPageClient() {
     refreshHeadroomStatus();
   };
 
-  const handleHeadroomCompressUserMessages = (value) => {
+  const handleHeadroomCompressUserMessages = async (value) => {
+    const prev = headroomCompressUserMessages;
     setHeadroomCompressUserMessages(value);
-    patchSetting({ headroomCompressUserMessages: value });
+    if (!(await patchSetting({ headroomCompressUserMessages: value }))) {
+      setHeadroomCompressUserMessages(prev);
+    }
   };
 
   const refreshHeadroomStatus = useCallback(async () => {
@@ -454,19 +456,22 @@ export default function APIPageClient() {
     }
   }, [refreshHeadroomStatus]);
 
-  const handleCavemanLevel = (level) => {
+  const handleCavemanLevel = async (level) => {
+    const prev = cavemanLevel;
     setCavemanLevel(level);
-    patchSetting({ cavemanLevel: level });
+    if (!(await patchSetting({ cavemanLevel: level }))) setCavemanLevel(prev);
   };
 
-  const handlePonytailEnabled = (value) => {
+  const handlePonytailEnabled = async (value) => {
+    const prev = ponytailEnabled;
     setPonytailEnabled(value);
-    patchSetting({ ponytailEnabled: value });
+    if (!(await patchSetting({ ponytailEnabled: value }))) setPonytailEnabled(prev);
   };
 
-  const handlePonytailLevel = (level) => {
+  const handlePonytailLevel = async (level) => {
+    const prev = ponytailLevel;
     setPonytailLevel(level);
-    patchSetting({ ponytailLevel: level });
+    if (!(await patchSetting({ ponytailLevel: level }))) setPonytailLevel(prev);
   };
 
   // ── ACL Edit Key handlers ──────────────────────────────────────────

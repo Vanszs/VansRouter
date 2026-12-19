@@ -9,6 +9,7 @@ import { resolveSessionId } from "../utils/sessionManager.js";
 import { applyFingerprintToolNames } from "../utils/opencodeFingerprint.js";
 import { getModelTargetFormat, PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
 import { classifyOpencodeEgressError, opencodeNetworkPoolScoped } from "./opencodeErrors.js";
+import { refreshOpencodeToken } from "../services/tokenRefresh.js";
 
 export const OPENCODE_UA = "opencode/latest/2.0.29/cli";
 
@@ -345,6 +346,11 @@ export class OpenCodeExecutor extends BaseExecutor {
       headers["anthropic-version"] = ANTHROPIC_API_VERSION;
     }
     return headers;
+  }
+
+  async refreshCredentials(credentials, log) {
+    if (this.provider === "opencode" || !credentials?.refreshToken) return null;
+    return refreshOpencodeToken(credentials.refreshToken, log);
   }
 
   parseError(response, bodyText) {

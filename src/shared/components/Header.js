@@ -53,7 +53,7 @@ const getPageInfo = (pathname) => {
   if (providerMatch) {
     const providerId = providerMatch[1];
     const providerInfo =
-      OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId];
+      AI_PROVIDERS[providerId] || OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId];
     if (providerInfo) {
       return {
         title: providerInfo.name,
@@ -124,6 +124,13 @@ const getPageInfo = (pathname) => {
       title: "CLI Tools",
       description: "Configure CLI tools",
       icon: "terminal",
+      breadcrumbs: [],
+    };
+  if (pathname.includes("/proxy-fitness"))
+    return {
+      title: "Proxy Fitness",
+      description: "Inspect proxy health, latency, and egress fitness",
+      icon: "speed",
       breadcrumbs: [],
     };
   if (pathname.includes("/proxy-pools"))

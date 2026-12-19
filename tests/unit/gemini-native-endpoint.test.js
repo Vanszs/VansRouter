@@ -14,10 +14,18 @@ vi.mock("@/sse/handlers/chat.js", () => ({
 }));
 
 vi.mock("@/sse/services/auth.js", () => ({
+  authorizeModalityRequest: vi.fn().mockResolvedValue({ apiKeyInfo: null }),
+  checkKeyLimits: vi.fn().mockResolvedValue(null),
   getProviderCredentials: mocks.getProviderCredentials,
+  isKindAllowed: vi.fn().mockReturnValue(true),
+  isProviderAllowed: vi.fn().mockResolvedValue(true),
   isValidApiKey: mocks.isValidApiKey,
   markAccountUnavailable: mocks.markAccountUnavailable,
   clearAccountError: mocks.clearAccountError,
+}));
+
+vi.mock("@/sse/services/allowedModels.js", () => ({
+  isModelAllowed: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock("@/lib/localDb", () => ({

@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto";
 import minimaxProvider from "../providers/registry/minimax.js";
+import minimaxCnProvider from "../providers/registry/minimax-cn.js";
 
 const TTL_MS = 10 * 60 * 1000;
 const MAX_ACCOUNTS = 128;
 const cache = new Map();
+
+const MINIMAX_ORIGINS = {
+  minimax: { host: "https://api.minimax.io", registry: minimaxProvider },
+  "minimax-cn": { host: "https://api.minimaxi.com", registry: minimaxCnProvider },
+};
 
 async function fetchModels(url, headers, fetchImpl) {
   try {
@@ -22,18 +28,19 @@ async function fetchModels(url, headers, fetchImpl) {
   }
 }
 
-export async function resolveMiniMaxModels(connection, fetchImpl = fetch) {
+export async function resolveMiniMaxModels(connection, fetchImpl = fetch, provider = "minimax") {
   const key = connection?.apiKey;
   if (!key) return null;
-  const fingerprint = createHash("sha256").update(key).digest("hex");
+  const target = MINIMAX_ORIGINS[provider] || MINIMAX_ORIGINS.minimax;
+  const fingerprint = `${provider}:${createHash("sha256").update(key).digest("hex")}`;
   const previous = cache.get(fingerprint);
   if (previous?.pending) return previous.pending;
   if (previous?.expiresAt > Date.now()) return previous.result;
 
   const pending = (async () => {
     const [openai, anthropic] = await Promise.all([
-      fetchModels("https://api.minimax.io/v1/models", { Authorization: `Bearer ${key}` }, fetchImpl),
-      fetchModels("https://api.minimax.io/anthropic/v1/models", {
+      fetchModels(`${target.host}/v1/models`, { Authorization: `Bearer ${key}` }, fetchImpl),
+      fetchModels(`${target.host}/anthropic/v1/models`, {
         "x-api-key": key,
         "anthropic-version": "2023-06-01",
       }, fetchImpl),
@@ -49,7 +56,7 @@ export async function resolveMiniMaxModels(connection, fetchImpl = fetch) {
 
     // Keep statically declared service models and provide an offline fallback.
     // The existing catalog layer fills context and output metadata.
-    const byId = new Map(minimaxProvider.models.map((model) => [model.id, model]));
+    const byId = new Map(target.registry.models.map((model) => [model.id, model]));
     for (const [id, name] of names) {
       const existing = byId.get(id);
       byId.set(id, { ...existing, id, name: name === id ? existing?.name || id : name });

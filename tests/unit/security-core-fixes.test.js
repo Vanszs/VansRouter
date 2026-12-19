@@ -301,4 +301,84 @@ describe("P0 #3 & P1 invariants", () => {
     expect(claudeExec).toContain("MAX_CAPTURE_BYTES");
     expect(claudeExec).toContain("addEventListener(\"abort\"");
   });
+
+  it("P0/P1: ssrfGuard strips sensitive headers cross-origin and rewrites POST to GET on 301/302/303", async () => {
+    const http = await import("node:http");
+    const seen = [];
+    let targetPort = 0;
+    const target = http.createServer((req, res) => {
+      seen.push({ method: req.method, headers: req.headers, url: req.url });
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+    });
+    await new Promise((r) => target.listen(0, "127.0.0.1", r));
+    targetPort = target.address().port;
+
+    const redirector = http.createServer((req, res) => {
+      res.writeHead(303, { Location: `http://127.0.0.1:${targetPort}/final` });
+      res.end();
+    });
+    await new Promise((r) => redirector.listen(0, "127.0.0.1", r));
+    const redirPort = redirector.address().port;
+
+    try {
+      const { fetchPublic, guardedFetch } = await import("../../src/shared/utils/ssrfGuard.js");
+      const trusted = [`http://127.0.0.1:${redirPort}`, `http://127.0.0.1:${targetPort}`];
+      const headers = {
+        authorization: "Bearer secret",
+        "proxy-authorization": "Basic p",
+        "x-api-key": "k",
+        cookie: "sid=1",
+        "x-subscription-token": "sub",
+        "content-type": "application/json",
+      };
+      const res1 = await fetchPublic(`http://127.0.0.1:${redirPort}/start`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ hello: "world" }),
+      }, { trustedOrigins: trusted });
+      expect(res1.status).toBe(200);
+      expect(seen[0].method).toBe("GET");
+      for (const h of ["authorization", "proxy-authorization", "x-api-key", "cookie", "x-subscription-token", "content-type", "content-length"]) {
+        expect(seen[0].headers[h]).toBeUndefined();
+      }
+
+      const ssrfSrc = read("src/shared/utils/ssrfGuard.js");
+      expect(ssrfSrc.match(/nextRedirectOptions\(/g)?.length).toBeGreaterThanOrEqual(3);
+      for (const h of ["authorization", "proxy-authorization", "x-api-key", "cookie", "x-subscription-token"]) {
+        expect(ssrfSrc).toContain(`"${h}"`);
+      }
+    } finally {
+      target.close();
+      redirector.close();
+    }
+  });
+
+  it("P0/P1: allowedModels keeps jev-1.13-free reachable on systemone while OPENCODE_FREE_MODEL_IDS stays 7", () => {
+    const src = read("src/sse/services/allowedModels.js");
+    expect(src).toContain('staticModelKindById.get(modelId) !== "systemone"');
+    expect(src).toContain('staticModelKindById.get(id) === "systemone"');
+    expect(src).toContain('"minimax-cn": (conn) => resolveMiniMaxModels(conn, fetch, "minimax-cn")');
+    const kindRoute = read("src/app/api/v1/models/[kind]/route.js");
+    expect(kindRoute).toContain('"systemone": ["systemone"]');
+    expect(kindRoute).toContain("model.kind && !isKindAllowed(apiKeyInfo, model.kind)");
+  });
+
+  it("P1: claude-settings DELETE clears compactModel and ClaudeToolCard validates before POST", () => {
+    const routeSrc = read("src/app/api/cli-tools/claude-settings/route.js");
+    expect(routeSrc).toContain('setCompactModel(currentSettings, "");');
+    const cardSrc = read("src/app/(dashboard)/dashboard/cli-tools/components/ClaudeToolCard.js");
+    expect(cardSrc).toContain("isValidClaudeCompactModel(trimmedCompactModel)");
+  });
+
+  it("P1: OAuthModal forwards opendesign-go _deviceSecret and chatgpt nonce; poll-status redacts secrets", () => {
+    const modal = read("src/shared/components/OAuthModal.js");
+    expect(modal).toContain('"opendesign-go": ["_deviceSecret"]');
+    expect(modal).toContain('if (data.nonce) proxyUrl.searchParams.set("nonce", data.nonce);');
+    const oauthRoute = read("src/app/api/oauth/[provider]/[action]/route.js");
+    expect(oauthRoute).toContain("Number.isInteger(appPortNum) || appPortNum < 1 || appPortNum > 65535");
+    expect(oauthRoute).toContain("codeVerifier: _cv, nonce: _n, meta: _meta, ...safeSession");
+    const serverSrc = read("src/lib/oauth/utils/server.js");
+    expect(serverSrc).toContain('if (session.status !== "pending")');
+  });
 });

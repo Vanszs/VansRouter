@@ -268,9 +268,15 @@ const PROVIDER_MODELS_CONFIG = {
     })
   },
   minimax: {
-    customResolver: async (conn) => (await resolveMiniMaxModels(conn)) ?? {
+    customResolver: async (conn) => (await resolveMiniMaxModels(conn, fetch, "minimax")) ?? {
       models: getStaticProviderModels("minimax"),
       warning: "MiniMax returned no live models; falling back to static catalog.",
+    },
+  },
+  "minimax-cn": {
+    customResolver: async (conn) => (await resolveMiniMaxModels(conn, fetch, "minimax-cn")) ?? {
+      models: getStaticProviderModels("minimax-cn"),
+      warning: "MiniMax CN returned no live models; falling back to static catalog.",
     },
   },
   github: {

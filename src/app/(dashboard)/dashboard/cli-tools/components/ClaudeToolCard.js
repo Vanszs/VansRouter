@@ -373,6 +373,10 @@ export default function ClaudeToolCard({
         env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = autoCompactWindow;
       }
       const trimmedCompactModel = compactModel.trim();
+      if (trimmedCompactModel && !isValidClaudeCompactModel(trimmedCompactModel)) {
+        dispatch({ type: "APPLY_DONE", message: { type: "error", text: "Invalid compact model format" } });
+        return;
+      }
       const res = await fetch("/api/cli-tools/claude-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -227,8 +227,9 @@ export async function DELETE() {
       throw error;
     }
 
-    // Remove specified env fields
+    // Clear managed compact model headers/preferences before stripping env keys.
     if (currentSettings.env) {
+      setCompactModel(currentSettings, "");
       RESET_ENV_KEYS.forEach((key) => {
         delete currentSettings.env[key];
       });
