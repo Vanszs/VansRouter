@@ -9,8 +9,10 @@ import { rememberEndpoint } from "./cliEndpointPresets";
 import ApiKeySelect from "./ApiKeySelect";
 import { matchKnownEndpoint } from "./cliEndpointMatch";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
+import { claudeCompactConfig, isValidClaudeCompactModel } from "@/shared/constants/cliTools";
 
 const CLOUD_URL = process.env.NEXT_PUBLIC_CLOUD_URL;
+const COMPACT_MODEL_ALIAS = "__compact__";
 
 // Auto-compact window presets (CLAUDE_CODE_AUTO_COMPACT_WINDOW, valid 100K–1M).
 // UI shows the round number; the value written is nudged down 2K to stay safely
@@ -23,7 +25,7 @@ const CONTEXT_OPTIONS = [
   { label: "700K", value: "698000" },
 ];
 
-function ClaudeExpandedSection({ applying, apiKeys, autoCompactWindow, ccFilterNaming, checkingClaude, cloudEnabled, claudeStatus, customBaseUrl, getDisplayUrl, handleApplySettings, handleCcFilterNamingToggle, handleOneMContextToggle, handleResetSettings, hasActiveProviders, message, modelMappings, onAutoCompactWindowChange, onModelMappingChange, oneMContext, openModelSelector, restoring, selectedApiKey, setCustomBaseUrl, setSelectedApiKey, setShowInstallGuide, setShowManualConfigModal, showInstallGuide, tailscaleEnabled, tailscaleUrl, tool, tunnelEnabled, tunnelPublicUrl }) {
+function ClaudeExpandedSection({ applying, apiKeys, autoCompactWindow, ccFilterNaming, checkingClaude, cloudEnabled, claudeStatus, compactModel, customBaseUrl, getDisplayUrl, handleApplySettings, handleCcFilterNamingToggle, handleOneMContextToggle, handleResetSettings, hasActiveProviders, message, modelMappings, onAutoCompactWindowChange, onCompactModelChange, onModelMappingChange, oneMContext, openModelSelector, restoring, selectedApiKey, setCustomBaseUrl, setSelectedApiKey, setShowInstallGuide, setShowManualConfigModal, showInstallGuide, tailscaleEnabled, tailscaleUrl, tool, tunnelEnabled, tunnelPublicUrl }) {
   return (
         <div className="mt-4 pt-4 border-t border-border flex flex-col gap-4">
           {checkingClaude && (
@@ -157,6 +159,46 @@ function ClaudeExpandedSection({ applying, apiKeys, autoCompactWindow, ccFilterN
                   </select>
                 </div>
 
+                {/* Compact model */}
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
+                  <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">Compact model</span>
+                  <span className="material-symbols-outlined hidden text-text-muted text-[14px] sm:inline">arrow_forward</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="relative flex-1 min-w-0">
+                      <input
+                        type="text"
+                        value={compactModel}
+                        onChange={(e) => onCompactModelChange(e.target.value)}
+                        aria-label="Compact model"
+                        placeholder="provider/model-id (optional)"
+                        className="w-full min-w-0 pl-2 pr-7 py-2 bg-surface rounded border border-border text-xs focus:outline-none focus:ring-1 focus:ring-primary/50 sm:py-1.5"
+                      />
+                      {compactModel && (
+                        <button
+                          type="button"
+                          onClick={() => onCompactModelChange("")}
+                          className="absolute right-1 top-1/2 -translate-y-1/2 p-0.5 text-text-muted hover:text-red-500 rounded transition-colors"
+                          title="Clear"
+                        >
+                          <span className="material-symbols-outlined text-[14px]">close</span>
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openModelSelector(COMPACT_MODEL_ALIAS)}
+                      disabled={!hasActiveProviders}
+                      className={`rounded border px-2.5 py-2 text-xs transition-colors sm:py-1.5 whitespace-nowrap shrink-0 ${
+                        hasActiveProviders
+                          ? "bg-surface border-border text-text-main hover:border-primary cursor-pointer"
+                          : "opacity-50 cursor-not-allowed border-border"
+                      }`}
+                    >
+                      Select
+                    </button>
+                  </div>
+                </div>
+
                 {/* 1M context */}
                 <div className="flex flex-wrap items-center justify-between gap-1.5 sm:grid sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
                   <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">1M context</span>
@@ -244,11 +286,13 @@ export default function ClaudeToolCard({
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
   const [ccFilterNaming, setCcFilterNaming] = useState(false);
   const [autoCompactWindowOverride, setAutoCompactWindowOverride] = useState(null);
+  const [compactModelOverride, setCompactModelOverride] = useState(null);
   const hasInitializedModels = useRef(false);
 
   // Derived, not synced into state: the select follows the settings file until the
   // user picks a value, so a status refresh cannot overwrite a pending choice.
   const autoCompactWindow = autoCompactWindowOverride ?? claudeStatus?.settings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? "";
+  const compactModel = compactModelOverride ?? claudeStatus?.compactModel ?? "";
   const oneMContext = tool.defaultModels.some((model) => modelMappings[model.alias]?.endsWith("[1m]"));
 
   const getConfigStatus = () => {
@@ -328,15 +372,16 @@ export default function ClaudeToolCard({
       if (autoCompactWindow) {
         env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = autoCompactWindow;
       }
+      const trimmedCompactModel = compactModel.trim();
       const res = await fetch("/api/cli-tools/claude-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ env, autoCompactWindow }),
+        body: JSON.stringify({ env, autoCompactWindow, compactModel: trimmedCompactModel }),
       });
       const data = await res.json();
       if (res.ok) {
         dispatch({ type: "APPLY_DONE", message: { type: "success", text: "Settings applied successfully!" } });
-        dispatch({ type: "CHECK_DONE", data: { ...claudeStatus, hasBackup: true, settings: { ...claudeStatus?.settings, env } } });
+        dispatch({ type: "CHECK_DONE", data: { ...claudeStatus, hasBackup: true, compactModel: trimmedCompactModel, settings: { ...claudeStatus?.settings, env } } });
       } else {
         dispatch({ type: "APPLY_DONE", message: { type: "error", text: data.error || "Failed to apply settings" } });
       }
@@ -355,6 +400,7 @@ export default function ClaudeToolCard({
         tool.defaultModels.forEach((model) => onModelMappingChange(model.alias, model.defaultValue || ""));
         setSelectedApiKey("");
         setAutoCompactWindowOverride("");
+        setCompactModelOverride("");
       } else {
         dispatch({ type: "RESTORE_DONE", message: { type: "error", text: data.error || "Failed to reset settings" } });
       }
@@ -369,6 +415,10 @@ export default function ClaudeToolCard({
   };
 
   const handleModelSelect = (model) => {
+    if (currentEditingAlias === COMPACT_MODEL_ALIAS) {
+      setCompactModelOverride(model.value);
+      return;
+    }
     if (currentEditingAlias) onModelMappingChange(currentEditingAlias, model.value);
   };
 
@@ -385,11 +435,18 @@ export default function ClaudeToolCard({
     if (autoCompactWindow) {
       env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = autoCompactWindow;
     }
+    const trimmedCompactModel = compactModel.trim();
+    const extraSettings = {};
+    if (trimmedCompactModel && isValidClaudeCompactModel(trimmedCompactModel)) {
+      const { env: compactEnv, ...preferences } = claudeCompactConfig(trimmedCompactModel, { env });
+      Object.assign(env, compactEnv);
+      Object.assign(extraSettings, preferences);
+    }
 
     return [
       {
         filename: "~/.claude/settings.json",
-        content: JSON.stringify({ hasCompletedOnboarding: true, env }, null, 2),
+        content: JSON.stringify({ hasCompletedOnboarding: true, ...extraSettings, env }, null, 2),
       },
     ];
   };
@@ -422,6 +479,7 @@ export default function ClaudeToolCard({
         checkingClaude={checkingClaude}
         cloudEnabled={cloudEnabled}
         claudeStatus={claudeStatus}
+        compactModel={compactModel}
         customBaseUrl={customBaseUrl}
         getDisplayUrl={getDisplayUrl}
         handleApplySettings={handleApplySettings}
@@ -432,6 +490,7 @@ export default function ClaudeToolCard({
         message={message}
         modelMappings={modelMappings}
         onAutoCompactWindowChange={setAutoCompactWindowOverride}
+        onCompactModelChange={setCompactModelOverride}
         onModelMappingChange={onModelMappingChange}
         oneMContext={oneMContext}
         openModelSelector={openModelSelector}
@@ -449,7 +508,7 @@ export default function ClaudeToolCard({
         tunnelPublicUrl={tunnelPublicUrl}
       />}
 
-      <ModelSelectModal isOpen={modalOpen} onClose={() => setModalOpen(false)} onSelect={handleModelSelect} selectedModel={currentEditingAlias ? modelMappings[currentEditingAlias] : null} activeProviders={activeProviders} modelAliases={modelAliases} title={`Select model for ${currentEditingAlias}`} />
+      <ModelSelectModal isOpen={modalOpen} onClose={() => setModalOpen(false)} onSelect={handleModelSelect} selectedModel={currentEditingAlias === COMPACT_MODEL_ALIAS ? compactModel : currentEditingAlias ? modelMappings[currentEditingAlias] : null} activeProviders={activeProviders} modelAliases={modelAliases} title={currentEditingAlias === COMPACT_MODEL_ALIAS ? "Select compact model" : `Select model for ${currentEditingAlias}`} />
 
       <ManualConfigModal
         isOpen={showManualConfigModal}

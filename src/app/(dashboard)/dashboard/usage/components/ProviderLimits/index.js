@@ -45,7 +45,8 @@ import {
 } from "./utils";
 import Card from "@/shared/components/Card";
 import { ConfirmModal, EditConnectionModal } from "@/shared/components";
-import { USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
+import UsageCredentialModal from "./UsageCredentialModal";
+import { AI_PROVIDERS, USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 
 // Maps the stored providerSpecificData.authMethod to a human label for Kiro.
@@ -204,6 +205,7 @@ export default function ProviderLimits() {
   const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
+  const [credentialConnection, setCredentialConnection] = useState(null);
   const [proxyPools, setProxyPools] = useState([]);
   // Initialize providerFilter from URL ?provider= param so the page
   // can be bookmarked / deep-linked to a specific provider (#4217).
@@ -639,15 +641,21 @@ export default function ProviderLimits() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const stored = window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY);
-    setAutoRefresh(stored === null ? true : stored === "true");
+    try {
+      const stored = window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY);
+      setAutoRefresh(stored === null ? true : stored === "true");
+    } catch {
+      setAutoRefresh(true);
+    }
     setHasHydratedAutoRefresh(true);
   }, []);
 
   // Persist auto-refresh preference
   useEffect(() => {
     if (typeof window === "undefined" || !hasHydratedAutoRefresh) return;
-    window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, String(autoRefresh));
+    try {
+      window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, String(autoRefresh));
+    } catch { /* ignore storage errors */ }
   }, [autoRefresh, hasHydratedAutoRefresh]);
 
   // Load auto-ping per-connection maps
@@ -683,42 +691,40 @@ export default function ProviderLimits() {
     }
   }, [autoPingMaps]);
 
-  // Auto-refresh interval
+  // Auto-refresh interval (paused when tab is hidden via Page Visibility API)
   useEffect(() => {
-    if (!hasHydratedAutoRefresh || !autoRefresh) {
+    const stopInterval = () => {
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
         intervalRef.current = null;
       }
+    };
+    const startInterval = () => {
+      stopInterval();
+      if (!document.hidden && autoRefresh && hasHydratedAutoRefresh) {
+        intervalRef.current = setInterval(() => {
+          refreshAll();
+        }, REFRESH_INTERVAL_MS);
+      }
+    };
+
+    if (!hasHydratedAutoRefresh || !autoRefresh) {
+      stopInterval();
       return;
     }
 
-    // Main refresh interval
-    intervalRef.current = setInterval(() => {
-      refreshAll();
-    }, REFRESH_INTERVAL_MS);
-
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [autoRefresh, refreshAll, hasHydratedAutoRefresh]);
-
-  // Pause auto-refresh when tab is hidden (Page Visibility API)
-  useEffect(() => {
+    startInterval();
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        if (intervalRef.current) {
-          clearInterval(intervalRef.current);
-          intervalRef.current = null;
-        }
-      } else if (autoRefresh && hasHydratedAutoRefresh) {
-        // Resume auto-refresh when tab becomes visible
-        intervalRef.current = setInterval(() => refreshAll(), REFRESH_INTERVAL_MS);
+        stopInterval();
+      } else {
+        startInterval();
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      stopInterval();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [autoRefresh, refreshAll, hasHydratedAutoRefresh]);
@@ -1189,6 +1195,7 @@ export default function ProviderLimits() {
           const resetLabel = isCodex ? "Codex reset credit" : "Claude limit reset";
           const resetCreditCount = getCodexResetCreditCount(quota);
           const isResettingLimit = resettingLimitId === conn.id;
+          const usageCredential = AI_PROVIDERS[conn.provider]?.usageCredential || null;
           const rowBusy = deletingId === conn.id || togglingId === conn.id || isResettingLimit;
 
           return (
@@ -1323,6 +1330,21 @@ export default function ProviderLimits() {
                           className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${autoPingMaps[conn.provider]?.[conn.id] === true ? "text-primary" : "text-text-muted"}`}
                         >
                           <span className="material-symbols-outlined text-[18px]">bolt</span>
+                        </button>
+                      </Tooltip>
+                    )}
+                    {usageCredential && (
+                      <Tooltip text={usageCredential.title || "Usage credential"}>
+                        <button
+                          type="button"
+                          onClick={() => setCredentialConnection(conn)}
+                          disabled={rowBusy}
+                          aria-label={`Configure ${usageCredential.title || "usage credential"}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary transition-colors disabled:opacity-50"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">
+                            key
+                          </span>
                         </button>
                       </Tooltip>
                     )}
@@ -1692,6 +1714,16 @@ export default function ProviderLimits() {
           setSelectedConnection(null);
         }}
       />
+
+      {credentialConnection && AI_PROVIDERS[credentialConnection.provider]?.usageCredential && (
+        <UsageCredentialModal
+          isOpen
+          connection={credentialConnection}
+          credential={AI_PROVIDERS[credentialConnection.provider].usageCredential}
+          onClose={() => setCredentialConnection(null)}
+          onSaved={() => refreshProvider(credentialConnection.id, credentialConnection.provider)}
+        />
+      )}
     </div>
   );
 }

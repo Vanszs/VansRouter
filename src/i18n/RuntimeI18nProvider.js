@@ -2,7 +2,7 @@
 
 import { useEffect, useReducer } from "react";
 import { usePathname } from "next/navigation";
-import { initRuntimeI18n, onLocaleChange, reloadTranslations } from "./runtime";
+import { getCurrentLocale, initRuntimeI18n, onLocaleChange, reloadTranslations } from "./runtime";
 import { getPreferredLocale } from "./preference";
 
 export function RuntimeI18nProvider({ children }) {
@@ -18,6 +18,7 @@ export function RuntimeI18nProvider({ children }) {
     }).catch(() => {});
     document.documentElement.lang = getPreferredLocale();
     const unsubscribe = onLocaleChange(() => {
+      document.documentElement.lang = getCurrentLocale();
       if (active) rerender();
     });
     return () => {

@@ -145,7 +145,7 @@ function CustomPromptPresets({ settings, onChange }) {
                     aria-label="Actions" title="Actions" aria-expanded={actionsOpen}
                     onClick={e => { e.currentTarget.focus(); setActionsOpen(open => !open); }} />
                   {actionsOpen && (
-                    <div className="lg-menu absolute bottom-full left-0 z-10 mb-2 min-w-44 rounded-xl p-1.5"
+                    <div className="absolute bottom-full left-0 z-10 mb-2 min-w-44 rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-elevated)]"
                       onMouseDown={e => e.preventDefault()}>
                       <Button fullWidth variant="ghost" className="justify-start" icon="content_copy"
                         onClick={() => {

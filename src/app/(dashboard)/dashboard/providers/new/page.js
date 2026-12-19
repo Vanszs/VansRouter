@@ -4,41 +4,75 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, Button, Input, Select, Toggle } from "@/shared/components";
-import { AI_PROVIDERS, AUTH_METHODS } from "@/shared/constants/providers";
+import { AI_PROVIDERS, APIKEY_PROVIDERS, OAUTH_PROVIDERS, AUTH_METHODS } from "@/shared/constants/providers";
 
 const providerOptions = Object.values(AI_PROVIDERS).map((p) => ({
   value: p.id,
   label: p.name,
 }));
 
-const authMethodOptions = Object.values(AUTH_METHODS).map((m) => ({
+const AUTH_METHOD_LABELS = {
+  [AUTH_METHODS.apikey.id]: "API Key",
+  [AUTH_METHODS.oauth.id]: "OAuth2",
+};
+
+const authMethodOptions = [AUTH_METHODS.apikey, AUTH_METHODS.oauth].map((m) => ({
   value: m.id,
-  label: m.name,
+  label: AUTH_METHOD_LABELS[m.id] || m.id,
 }));
+
+function supportsApiKeyAuth(provider) {
+  if (!provider) return false;
+  if (provider.authModes) return provider.authModes.includes("apikey");
+  return !OAUTH_PROVIDERS[provider.id] && !(provider.hasOAuth && !APIKEY_PROVIDERS[provider.id]);
+}
+
+function supportsOAuthAuth(provider) {
+  if (!provider) return false;
+  return Boolean(OAUTH_PROVIDERS[provider.id] || provider.hasOAuth || provider.authModes?.includes("oauth"));
+}
 
 export default function NewProviderPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
     provider: "",
-    authMethod: "api_key",
+    authMethod: AUTH_METHODS.apikey.id,
     apiKey: "",
     displayName: "",
     isActive: true,
   });
   const [errors, setErrors] = useState({});
 
+  const selectedProvider = AI_PROVIDERS[formData.provider];
+  const canUseApiKey = !selectedProvider || supportsApiKeyAuth(selectedProvider);
+  const canUseOAuth = !selectedProvider || supportsOAuthAuth(selectedProvider);
+  const isOAuthOnly = Boolean(selectedProvider && !canUseApiKey && canUseOAuth);
+
   const handleChange = (field, value) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
-    if (errors[field]) {
-      setErrors((prev) => ({ ...prev, [field]: null }));
+    setFormData((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === "provider") {
+        const provider = AI_PROVIDERS[value];
+        if (provider && !supportsApiKeyAuth(provider) && supportsOAuthAuth(provider)) {
+          next.authMethod = AUTH_METHODS.oauth.id;
+        } else if (provider && !supportsOAuthAuth(provider)) {
+          next.authMethod = AUTH_METHODS.apikey.id;
+        }
+      }
+      return next;
+    });
+    if (errors[field] || errors.submit) {
+      setErrors((prev) => ({ ...prev, [field]: null, submit: null }));
     }
   };
 
   const validate = () => {
     const newErrors = {};
     if (!formData.provider) newErrors.provider = "Please select a provider";
-    if (formData.authMethod === "api_key" && !formData.apiKey) {
+    if (isOAuthOnly || formData.authMethod === AUTH_METHODS.oauth.id) {
+      newErrors.submit = "OAuth providers must be connected from the provider page.";
+    } else if (formData.authMethod === AUTH_METHODS.apikey.id && !formData.apiKey) {
       newErrors.apiKey = "API Key is required";
     }
     setErrors(newErrors);
@@ -63,14 +97,12 @@ export default function NewProviderPage() {
         const data = await response.json();
         setErrors({ submit: data.error || "Failed to create provider" });
       }
-    } catch (error) {
+    } catch {
       setErrors({ submit: "An error occurred. Please try again." });
     } finally {
       setLoading(false);
     }
   };
-
-  const selectedProvider = AI_PROVIDERS[formData.provider];
 
   return (
     <div className="max-w-2xl mx-auto">
@@ -131,28 +163,34 @@ export default function NewProviderPage() {
               Authentication Method <span className="text-red-500">*</span>
             </span>
             <div className="flex gap-3">
-              {authMethodOptions.map((method) => (
-                <button
-                  key={method.value}
-                  type="button"
-                  onClick={() => handleChange("authMethod", method.value)}
-                  className={`flex-1 flex items-center justify-center gap-2 p-4 rounded-lg border transition-all ${
-                    formData.authMethod === method.value
-                      ? "border-primary bg-primary/5 text-primary"
-                      : "border-border hover:border-primary/50"
-                  }`}
-                >
-                  <span className="material-symbols-outlined">
-                    {method.value === "api_key" ? "key" : "lock"}
-                  </span>
-                  <span className="font-medium">{method.label}</span>
-                </button>
-              ))}
+              {authMethodOptions.map((method) => {
+                const disabled = method.value === AUTH_METHODS.apikey.id ? !canUseApiKey : !canUseOAuth;
+                return (
+                  <button
+                    key={method.value}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => handleChange("authMethod", method.value)}
+                    className={`flex-1 flex items-center justify-center gap-2 p-4 rounded-lg border transition-all ${
+                      disabled
+                        ? "border-border opacity-50 cursor-not-allowed"
+                        : formData.authMethod === method.value
+                          ? "border-primary bg-primary/5 text-primary"
+                          : "border-border hover:border-primary/50"
+                    }`}
+                  >
+                    <span className="material-symbols-outlined">
+                      {method.value === AUTH_METHODS.apikey.id ? "key" : "lock"}
+                    </span>
+                    <span className="font-medium">{method.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* API Key Input */}
-          {formData.authMethod === "api_key" && (
+          {formData.authMethod === AUTH_METHODS.apikey.id && !isOAuthOnly && (
             <Input
               label="API Key"
               type="password"
@@ -165,15 +203,25 @@ export default function NewProviderPage() {
             />
           )}
 
-          {/* OAuth2 Button */}
-          {formData.authMethod === "oauth2" && (
+          {/* OAuth2 Action */}
+          {(formData.authMethod === AUTH_METHODS.oauth.id || isOAuthOnly) && (
             <Card.Section>
               <p className="text-sm text-text-muted mb-4">
-                Connect your account using OAuth2 authentication.
+                {formData.provider
+                  ? "Connect this provider using OAuth2 on its provider page."
+                  : "Select a provider first to connect with OAuth2."}
               </p>
-              <Button type="button" variant="secondary" icon="link">
-                Connect with OAuth2
-              </Button>
+              {formData.provider ? (
+                <Link href={`/dashboard/providers/${formData.provider}`}>
+                  <Button type="button" variant="secondary" icon="link">
+                    Open {selectedProvider?.name || formData.provider} OAuth Setup
+                  </Button>
+                </Link>
+              ) : (
+                <Button type="button" variant="secondary" icon="link" disabled>
+                  Connect with OAuth2
+                </Button>
+              )}
             </Card.Section>
           )}
 
@@ -208,7 +256,13 @@ export default function NewProviderPage() {
                 Cancel
               </Button>
             </Link>
-            <Button type="submit" loading={loading} fullWidth className="flex-1">
+            <Button
+              type="submit"
+              loading={loading}
+              disabled={isOAuthOnly || formData.authMethod === AUTH_METHODS.oauth.id}
+              fullWidth
+              className="flex-1"
+            >
               Create Provider
             </Button>
           </div>

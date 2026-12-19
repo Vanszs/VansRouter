@@ -41,46 +41,46 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const [async_, dispatch] = useReducer(asyncReducer, { testing: false, testResult: null, validating: false, validationResult: null, saving: false });
   const { testing, testResult, validating, validationResult, saving } = async_;
 
-  const [prevConnection, setPrevConnection] = useState(connection);
-  if (connection !== prevConnection) {
-    setPrevConnection(connection);
-    if (connection) {
-      setFormData({
-        name: connection.name || "",
-        priority: connection.priority || 1,
-        apiKey: "",
-        projectId: connection.projectId || "",
+  useEffect(() => {
+    if (!connection) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncs form state when the selected connection prop changes.
+    setFormData({
+      name: connection.name || "",
+      priority: connection.priority || 1,
+      apiKey: "",
+      projectId: connection.projectId || "",
+    });
+    if (connection.provider === "azure" && connection.providerSpecificData) {
+      setAzureData({
+        azureEndpoint: connection.providerSpecificData.azureEndpoint || "",
+        apiVersion: connection.providerSpecificData.apiVersion || "2024-10-01-preview",
+        deployment: connection.providerSpecificData.deployment || "",
+        organization: connection.providerSpecificData.organization || "",
       });
-      if (connection.provider === "azure" && connection.providerSpecificData) {
-        setAzureData({
-          azureEndpoint: connection.providerSpecificData.azureEndpoint || "",
-          apiVersion: connection.providerSpecificData.apiVersion || "2024-10-01-preview",
-          deployment: connection.providerSpecificData.deployment || "",
-          organization: connection.providerSpecificData.organization || "",
-        });
-      }
-      if (connection.provider === "cloudflare-ai" && connection.providerSpecificData) {
-        setCloudflareData({ accountId: connection.providerSpecificData.accountId || "" });
-      }
-      if (AI_PROVIDERS?.[connection.provider]?.credentialForm === "aws") {
-        const psd = connection.providerSpecificData || {};
-        setAwsData({
-          profile: psd.profile || "",
-          region: psd.region || "",
-          accessKeyId: psd.accessKeyId || "",
-          sessionToken: "",
-        });
-        setClearAwsSessionToken(false);
-      }
-      // Load region for providers that support it (e.g. xiaomi-tokenplan)
-      const providerCfg = AI_PROVIDERS?.[connection.provider];
-      if (providerCfg?.regions) {
-        const savedRegion = connection.providerSpecificData?.region || providerCfg.defaultRegion || providerCfg.regions[0]?.id || "";
-        setRegion(savedRegion);
-      }
-      dispatch({ type: "RESET" });
     }
-  }
+    if (connection.provider === "cloudflare-ai" && connection.providerSpecificData) {
+      setCloudflareData({ accountId: connection.providerSpecificData.accountId || "" });
+    }
+    if (AI_PROVIDERS?.[connection.provider]?.credentialForm === "aws") {
+      const psd = connection.providerSpecificData || {};
+      setAwsData({
+        profile: psd.profile || "",
+        region: psd.region || "",
+        accessKeyId: psd.accessKeyId || "",
+        sessionToken: "",
+      });
+      setClearAwsSessionToken(false);
+    }
+    // Load region for providers that support it (e.g. xiaomi-tokenplan)
+    const providerCfg = AI_PROVIDERS?.[connection.provider];
+    if (providerCfg?.regions) {
+      const savedRegion = connection.providerSpecificData?.region || providerCfg.defaultRegion || providerCfg.regions[0]?.id || "";
+      setRegion(savedRegion);
+    } else {
+      setRegion("");
+    }
+    dispatch({ type: "RESET" });
+  }, [connection]);
 
   const [gcpProjects, setGcpProjects] = useState(null);
   const [loadingProjects, setLoadingProjects] = useState(false);
@@ -234,11 +234,6 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         }
       }
 
-      // Persist updated region for region-aware providers
-      if (providerRegions && region) {
-        updates.providerSpecificData = buildRegionSpecificData();
-      }
-
       // Add Azure-specific data if this is an Azure connection
       if (isAzure) {
         updates.providerSpecificData = {
@@ -254,9 +249,13 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       if (usesAwsCredentialForm) {
         updates.providerSpecificData = buildAwsSpecificData();
       }
-      // Persist updated region for region-aware providers
+      // Persist updated region for region-aware providers without clobbering provider-specific fields
       if (providerRegions && region) {
-        updates.providerSpecificData = buildRegionSpecificData();
+        updates.providerSpecificData = {
+          ...(connection?.providerSpecificData || {}),
+          ...(updates.providerSpecificData || {}),
+          region,
+        };
       }
       
       await onSave(updates);

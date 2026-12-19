@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Card, Button, Input, Modal, CardSkeleton, Toggle, ConfirmModal } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { getCurrentLocale, onLocaleChange } from "@/i18n/runtime";
+import { getPreferredLocale } from "@/i18n/preference";
 import {
   WENYAN_LOCALES,
   TUNNEL_BENEFITS,
@@ -70,6 +71,9 @@ export default function APIPageClient() {
   const [ponytailEnabled, setPonytailEnabled] = useState(false);
   const [ponytailLevel, setPonytailLevel] = useState("full");
   const [locale, setLocale] = useState("en");
+  const [localeHydrated, setLocaleHydrated] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsError, setSettingsError] = useState("");
 
   // Cloudflare Tunnel state
   const [tunnelChecking, setTunnelChecking] = useState(true);
@@ -138,7 +142,8 @@ export default function APIPageClient() {
   // Track app UI locale to gate wenyan caveman levels
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time locale sync on mount; effect is intentional, not a derived value.
-    setLocale(getCurrentLocale());
+    setLocale(getPreferredLocale());
+    setLocaleHydrated(true);
     return onLocaleChange(() => setLocale(getCurrentLocale()));
   }, []);
 
@@ -147,16 +152,17 @@ export default function APIPageClient() {
     ? CAVEMAN_LEVELS
     : CAVEMAN_LEVELS.filter((lvl) => !lvl.wenyan);
 
-  // Reset wenyan level to "ultra" when leaving a Chinese locale
+  // Reset wenyan level to "ultra" when leaving a Chinese locale (only after locale & settings hydrate)
   // eslint-disable-next-line react-hooks/immutability -- patchSetting is declared further down in the file; captured by closure at runtime.
   useEffect(() => {
+    if (!localeHydrated || !settingsLoaded) return;
     const current = CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel);
     if (current?.wenyan && !isWenyanLocale) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- syncs external UI locale change back into local storage; effect is intentional.
       setCavemanLevel("ultra");
       patchSetting({ cavemanLevel: "ultra" });
     }
-  }, [isWenyanLocale, cavemanLevel]);
+  }, [localeHydrated, settingsLoaded, isWenyanLocale, cavemanLevel]);
 
   const { copied, copy } = useCopyToClipboard();
 
@@ -292,6 +298,7 @@ export default function APIPageClient() {
         setCavemanLevel(data.cavemanLevel || "full");
         setPonytailEnabled(!!data.ponytailEnabled);
         setPonytailLevel(data.ponytailLevel || "full");
+        setSettingsLoaded(true);
       }
       if (statusRes.ok) {
         const data = await statusRes.json();
@@ -369,13 +376,21 @@ export default function APIPageClient() {
 
   const patchSetting = async (patch) => {
     try {
-      await fetch("/api/settings", {
+      const res = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setSettingsError(data?.error || `Failed to save setting (HTTP ${res.status})`);
+        return false;
+      }
+      setSettingsError("");
+      return true;
     } catch (error) {
-      console.log("Error updating setting:", error);
+      setSettingsError(error?.message || "Failed to save setting");
+      return false;
     }
   };
 
@@ -1061,6 +1076,14 @@ export default function APIPageClient() {
 
   return (
     <div className="flex flex-col gap-8">
+      {settingsError && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">
+          <span>{settingsError}</span>
+          <button type="button" onClick={() => setSettingsError("")} aria-label="Dismiss error" className="text-xs underline">
+            Dismiss
+          </button>
+        </div>
+      )}
       {/* Endpoint Card */}
       <Card>
         <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
