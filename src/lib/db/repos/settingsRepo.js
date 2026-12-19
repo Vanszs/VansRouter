@@ -45,9 +45,11 @@ const DEFAULT_SETTINGS = {
   cavemanLevel: "full",
   ponytailEnabled: false,
   ponytailLevel: "full",
-  // User-authored system prompt, injected independently of the built-in savers.
   customPromptEnabled: false,
   customPrompt: "",
+  customPromptConfig: null,
+  // REA allow: replace built-in security-policy paragraphs with REA guidance.
+  reaAllowEnabled: false,
 };
 
 async function readRaw() {
@@ -72,7 +74,19 @@ function mergeWithDefaults(raw) {
       }
     }
   }
+  const config = merged.customPromptConfig;
+  if (!Array.isArray(config?.presets)) {
+    merged.customPromptConfig = legacyPromptConfig(merged.customPrompt);
+  } else {
+    merged.customPrompt = config.presets.find(p => p?.name === config.active)?.system ?? "";
+  }
   return merged;
+}
+
+function legacyPromptConfig(system) {
+  if (typeof system !== "string" || !system) return { active: "", presets: [] };
+  const name = "Default";
+  return { active: name, presets: [{ name, system, pairs: [] }] };
 }
 
 // In-memory cache — eliminates sync DB read on every request.
@@ -123,6 +137,20 @@ export async function updateSettings(updates) {
     const row = db.get(`SELECT data FROM settings WHERE id = 1`);
     const current = row ? parseJson(row.data, {}) : {};
     next = { ...current, ...updates };
+    // Legacy clients edit only the active preset's system text, never its pairs.
+    if (typeof updates.customPrompt === "string" && !updates.customPromptConfig) {
+      const config = current.customPromptConfig;
+      const active = config?.presets?.find(p => p.name === config.active);
+      if (active) {
+        next.customPromptConfig = {
+          ...config,
+          presets: config.presets.map(p => (p.name === config.active ? { ...p, system: updates.customPrompt } : p)),
+        };
+      } else {
+        next.customPromptConfig = legacyPromptConfig(updates.customPrompt);
+      }
+    }
+    if (next.customPromptConfig) delete next.customPrompt;
     revision = bumpSettingsRevision(db);
     db.run(
       `INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`,

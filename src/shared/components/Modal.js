@@ -22,6 +22,7 @@ export default function Modal({
   size = "md",
   closeOnOverlay = true,
   showTrafficLights = true,
+  inert = false,
   className,
 }) {
   const sizeClass = MODAL_SIZES[size] || MODAL_SIZES.md;
@@ -31,21 +32,28 @@ export default function Modal({
   });
 
   useEffect(() => {
+    const wasLocked = document.documentElement.classList.contains("lg-scroll-locked");
     if (isOpen) {
       document.body.style.overflow = "hidden";
-    } else {
+      document.documentElement.classList.add("lg-scroll-locked");
+    } else if (!wasLocked) {
       document.body.style.overflow = "";
     }
-    return () => { document.body.style.overflow = ""; };
+    return () => {
+      if (!wasLocked) {
+        document.body.style.overflow = "";
+        document.documentElement.classList.remove("lg-scroll-locked");
+      }
+    };
   }, [isOpen]);
 
   useEffect(() => {
     const handleEscape = (e) => {
-      if (e.key === "Escape" && isOpen) onCloseRef.current();
+      if (e.key === "Escape" && isOpen && !inert) onCloseRef.current();
     };
     document.addEventListener("keydown", handleEscape);
     return () => document.removeEventListener("keydown", handleEscape);
-  }, [isOpen]);
+  }, [isOpen, inert]);
 
   if (!isOpen) return null;
 
@@ -60,6 +68,9 @@ export default function Modal({
 
       {/* Modal content */}
       <div
+        role="dialog"
+        aria-modal="true"
+        inert={inert}
         className={cn(
           "relative w-full bg-surface",
           "border border-border-subtle",

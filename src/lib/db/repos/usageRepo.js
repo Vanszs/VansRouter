@@ -11,26 +11,27 @@ function maskApiKey(key) {
   return trimmed.slice(0, 8) + "***" + trimmed.slice(-4);
 }
 
-const PENDING_TIMEOUT_MS = 60 * 1000;
+const PENDING_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const ERROR_HIGHLIGHT_MS = 10 * 1000;
 const RING_CAP = 50;
 const CONN_CACHE_TTL_MS = 30 * 1000;
 const PERIOD_MS = { "24h": 86400000, "7d": 604800000, "30d": 2592000000, "60d": 5184000000 };
 
 // In-memory state shared across Next.js modules
+if (!global._pendingGroups) global._pendingGroups = new Map();
 if (!global._pendingRequests) global._pendingRequests = { byModel: {}, byAccount: {} };
-if (!global._lastErrorProvider) global._lastErrorProvider = { provider: "", ts: 0 };
+if (!global._lastErrorProvider) global._lastErrorProvider = { provider: "", ts: 0, timer: null };
 if (!global._statsEmitter) {
   global._statsEmitter = new EventEmitter();
   global._statsEmitter.setMaxListeners(50);
 }
-if (!global._pendingTimers) global._pendingTimers = {};
 if (!global._recentRing) global._recentRing = { items: [], initialized: false };
 if (!global._connectionMapCache) global._connectionMapCache = { map: {}, ts: 0 };
 if (!global._statsEmitTimers) global._statsEmitTimers = { pending: null, update: null };
 
+const pendingGroups = global._pendingGroups;
 const pendingRequests = global._pendingRequests;
 const lastErrorProvider = global._lastErrorProvider;
-const pendingTimers = global._pendingTimers;
 const recentRing = global._recentRing;
 const connCache = global._connectionMapCache;
 const statsEmitTimers = global._statsEmitTimers;
@@ -151,50 +152,73 @@ async function calculateCost(provider, model, tokens) {
   }
 }
 
+function adjustPending(counts, key, delta) {
+  const count = (counts[key] || 0) + delta;
+  if (count > 0) counts[key] = count;
+  else delete counts[key];
+}
+
+export function getActiveProviders() {
+  const providers = new Set();
+  for (const group of pendingGroups.values()) {
+    if (group.provider) providers.add(group.provider);
+  }
+  return [...providers];
+}
+
 export function trackPendingRequest(model, provider, connectionId, started, error = false) {
   const activeConnectionId = connectionId || "no-auth";
+  const key = JSON.stringify([activeConnectionId, model, provider]);
+  let group = pendingGroups.get(key);
+  if (!started) {
+    // Legacy callers pair start/stop by account and model, not by handle.
+    const finish = group?.requests.values().next().value;
+    finish?.(error);
+    return;
+  }
+
+  if (!group) {
+    group = { provider, requests: new Set() };
+    pendingGroups.set(key, group);
+  }
   const modelKey = provider ? `${model} (${provider})` : model;
-  const timerKey = `${activeConnectionId}|${modelKey}`;
-
-  if (!pendingRequests.byModel[modelKey]) pendingRequests.byModel[modelKey] = 0;
-  pendingRequests.byModel[modelKey] = Math.max(0, pendingRequests.byModel[modelKey] + (started ? 1 : -1));
-  if (pendingRequests.byModel[modelKey] === 0) delete pendingRequests.byModel[modelKey];
-
-  if (activeConnectionId) {
-    if (!pendingRequests.byAccount[activeConnectionId]) pendingRequests.byAccount[activeConnectionId] = {};
-    if (!pendingRequests.byAccount[activeConnectionId][modelKey]) pendingRequests.byAccount[activeConnectionId][modelKey] = 0;
-    pendingRequests.byAccount[activeConnectionId][modelKey] = Math.max(0, pendingRequests.byAccount[activeConnectionId][modelKey] + (started ? 1 : -1));
-    if (pendingRequests.byAccount[activeConnectionId][modelKey] === 0) {
-      delete pendingRequests.byAccount[activeConnectionId][modelKey];
-      if (Object.keys(pendingRequests.byAccount[activeConnectionId]).length === 0) {
-        delete pendingRequests.byAccount[activeConnectionId];
-      }
+  const updateCounts = (delta) => {
+    adjustPending(pendingRequests.byModel, modelKey, delta);
+    if (activeConnectionId) {
+      const counts = pendingRequests.byAccount[activeConnectionId] ??= {};
+      adjustPending(counts, modelKey, delta);
+      if (!Object.keys(counts).length) delete pendingRequests.byAccount[activeConnectionId];
     }
-  }
+    scheduleStatsEvent("pending");
+  };
 
-  if (started) {
-    clearTimeout(pendingTimers[timerKey]);
-    pendingTimers[timerKey] = setTimeout(() => {
-      delete pendingTimers[timerKey];
-      if (pendingRequests.byModel[modelKey] > 0) pendingRequests.byModel[modelKey] = 0;
-      if (activeConnectionId && pendingRequests.byAccount[activeConnectionId]?.[modelKey] > 0) {
-        pendingRequests.byAccount[activeConnectionId][modelKey] = 0;
-      }
-      scheduleStatsEvent("pending");
-    }, PENDING_TIMEOUT_MS);
-  } else {
-    clearTimeout(pendingTimers[timerKey]);
-    delete pendingTimers[timerKey];
-  }
-
-  if (!started && error && provider) {
-    lastErrorProvider.provider = provider.toLowerCase();
-    lastErrorProvider.ts = Date.now();
-  }
-
-  const t = new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  console.log(`[${t}] [PENDING] ${started ? "START" : "END"}${error ? " (ERROR)" : ""} | provider=${provider} | model=${model}`);
-  scheduleStatsEvent("pending");
+  const finish = (failed = false) => {
+    if (!group.requests.delete(finish)) return;
+    clearTimeout(timer);
+    if (failed && provider) {
+      lastErrorProvider.provider = provider.toLowerCase();
+      lastErrorProvider.ts = Date.now();
+      clearTimeout(lastErrorProvider.timer);
+      lastErrorProvider.timer = setTimeout(() => scheduleStatsEvent("pending"), ERROR_HIGHLIGHT_MS);
+      lastErrorProvider.timer.unref?.();
+    }
+    updateCounts(-1);
+    if (!group.requests.size) {
+      pendingGroups.delete(key);
+      statsEmitter.emit("activity");
+    }
+  };
+  const timer = setTimeout(finish, PENDING_IDLE_TIMEOUT_MS);
+  timer.unref?.();
+  group.requests.add(finish);
+  updateCounts(1);
+  if (group.requests.size === 1) statsEmitter.emit("activity");
+  return {
+    finish,
+    touch() {
+      if (group.requests.has(finish)) timer.refresh?.();
+    },
+  };
 }
 
 function getPendingSnapshot() {
@@ -415,7 +439,7 @@ export async function getUsageStats(period = "all") {
     pending: pendingRequests,
     activeRequests: [],
     recentRequests,
-    errorProvider: (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : "",
+    errorProvider: (Date.now() - lastErrorProvider.ts < ERROR_HIGHLIGHT_MS) ? lastErrorProvider.provider : "",
   };
 
   // Active requests

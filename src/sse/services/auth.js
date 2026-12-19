@@ -1,12 +1,17 @@
-import { getProviderConnections, validateApiKey, updateProviderConnection, getSettings, getProviderNodeById, getProxyPools } from "@/lib/localDb";
+import { getProviderConnections, getProviderConnectionById, validateApiKey, updateProviderConnection, getSettings, getProviderNodeById, getProxyPools } from "@/lib/localDb";
+import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
+import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_ALL, MODEL_LOCK_PREFIX } from "open-sse/services/accountFallback.js";
 import { classify429 } from "open-sse/utils/classify429.js";
 import { resolveAntigravityProxyConfig } from "open-sse/utils/proxyFetch.js";
 import { loadPoolFitness, earliestPoolUnfitUntil } from "open-sse/services/proxyPoolFitness.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
+import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { resolveProviderId, FREE_PROVIDERS, getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
+import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
+import { isClaudeUsageAvailable, recoverClaudeRateLimitLocks } from "./claudeQuotaRecovery.js";
+import { isKeyExpired, keyLimitStatus, formatLimitAmount } from "@/shared/utils/keyLimits.js";
 import * as log from "../utils/logger.js";
 
 // Re-export the internal-trust gate so handlers can import it alongside the
@@ -53,14 +58,32 @@ function getProviderMutex(provider) {
   return _providerMutexes.get(provider);
 }
 
+function recoverRateLimitLocks(providerId, model) {
+  if (providerId === "codex") return recoverCodexRateLimitLocks(providerId, model);
+  if (providerId === "claude") return recoverClaudeRateLimitLocks(providerId, model);
+  return Promise.resolve(false);
+}
+
 /**
  * Get provider credentials from localDb
  * Filters out unavailable accounts and returns the selected account based on strategy
  * @param {string} provider - Provider name
  * @param {Set<string>|string|null} excludeConnectionIds - Connection ID(s) to exclude (for retry with next account)
  * @param {string|null} model - Model name for per-model rate limit filtering
+ * @param {object} options - Optional constraints (preferredConnectionId, requestedModel, strictPreferredConnection, authType)
  */
 export async function getProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
+  const credentials = await selectProviderCredentials(provider, excludeConnectionIds, model, options);
+  const providerId = resolveProviderId(provider);
+  if (!credentials?.allRateLimited) {
+    recoverRateLimitLocks(providerId, model);
+    return credentials;
+  }
+  if (!await recoverRateLimitLocks(providerId, model)) return credentials;
+  return selectProviderCredentials(provider, excludeConnectionIds, model, options);
+}
+
+async function selectProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
   // Normalize to Set for consistent handling
   const excludeSet = excludeConnectionIds instanceof Set
     ? excludeConnectionIds
@@ -68,6 +91,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
   const preferredConnectionId = options?.preferredConnectionId || null;
   const requestedModel = options?.requestedModel || model;
   const strictPreferredConnection = options?.strictPreferredConnection === true;
+  const requiredAuthType = options?.authType;
   // Acquire per-provider mutex to prevent race conditions within same provider
   const currentMutex = getProviderMutex(provider);
   let resolveMutex;
@@ -138,7 +162,10 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       };
     }
 
-    let connections = await getProviderConnections({ provider: providerId, isActive: true });
+    const activeConnections = await getProviderConnections({ provider: providerId, isActive: true });
+    let connections = requiredAuthType
+      ? activeConnections.filter((connection) => connection.authType === requiredAuthType)
+      : activeConnections;
     const settings = await getSettings();
     connections = filterConnectionsForModel(providerId, connections, model, settings);
     log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
@@ -304,6 +331,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         strictProxy: resolvedProxy.strictProxy === true,
       },
       connectionId: connection.id,
+      availableAccountCount: availableConnections.length,
       // Include current status for optimization check
       testStatus: connection.testStatus,
       lastError: connection.lastError,
@@ -344,8 +372,10 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     newBackoffLevel = 0;
   } else if (resetsAtMs && resetsAtMs > Date.now()) {
     shouldFallback = true;
-    // Antigravity quota API provides exact per-model resetAt. Do not truncate it.
-    cooldownMs = resolveProviderId(provider) === "antigravity"
+    // Antigravity quota API and Anthropic's unified 5h/7d windows provide an
+    // exact reset. Do not truncate those to the generic 30-minute cap.
+    const providerId = resolveProviderId(provider);
+    cooldownMs = providerId === "antigravity" || providerId === "claude"
       ? resetsAtMs - Date.now()
       : Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS);
     newBackoffLevel = 0;
@@ -447,6 +477,95 @@ export async function clearAccountError(connectionId, currentConnection, model =
   }
 
   await updateProviderConnection(connectionId, clearObj);
+}
+
+const RATE_LIMIT_STATUS = 429;
+
+function getWindowRemainingPercent(window) {
+  if (!window || typeof window !== "object" || window.unlimited) return null;
+  if (typeof window.remainingPercentage === "number") return window.remainingPercentage;
+  const total = Number(window.total);
+  const used = Number(window.used);
+  if (total > 0 && Number.isFinite(used)) return ((total - used) / total) * 100;
+  return null;
+}
+
+/** True only when the usage read measured at least one window and none is exhausted. */
+function hasQuotaCapacity(quotas) {
+  const measured = Object.values(quotas || {}).map(getWindowRemainingPercent).filter((v) => v !== null);
+  return measured.length > 0 && measured.every((v) => v > 0);
+}
+
+/** Whether a usage read proves the upstream limit behind this lock key is free again. */
+function isLockReleasedByUsage(provider, usage, lockKey) {
+  if (provider === "codex") return usage.limitReached === false;
+  if (provider === "claude") {
+    const model = lockKey === MODEL_LOCK_ALL ? null : lockKey.slice(MODEL_LOCK_PREFIX.length);
+    return isClaudeUsageAvailable(usage, model);
+  }
+  return hasQuotaCapacity(usage.quotas);
+}
+
+/**
+ * Unlock a 429-limited account when a usage read shows its quota is available again
+ * (reset or quota bought outside 9router). Other errors (401/403/5xx) are left alone.
+ */
+export async function releaseRateLimitFromUsage(connectionId, usage, readStartedAt) {
+  if (!usage?.quotas || usage.message) return false;
+  // Re-read: a fresh 429 may have landed while usage was in flight.
+  const conn = await getProviderConnectionById(connectionId);
+  if (!conn || Number(conn.errorCode) !== RATE_LIMIT_STATUS) return false;
+  if (new Date(conn.lastErrorAt).getTime() > readStartedAt) return false;
+
+  const now = Date.now();
+  const lockKeys = Object.keys(conn).filter((k) => k.startsWith(MODEL_LOCK_PREFIX) && conn[k]);
+  const activeLocks = lockKeys.filter((k) => new Date(conn[k]).getTime() > now);
+  let released;
+  if (activeLocks.length) {
+    released = activeLocks.filter((k) => isLockReleasedByUsage(conn.provider, usage, k));
+    if (released.length === 0) return false;
+  } else {
+    if (!isLockReleasedByUsage(conn.provider, usage, MODEL_LOCK_ALL)) return false;
+    released = [];
+  }
+
+  const update = Object.fromEntries(lockKeys
+    .filter((k) => released.includes(k) || !activeLocks.includes(k))
+    .map((k) => [k, null]));
+  if (released.length === activeLocks.length) {
+    Object.assign(update, { testStatus: "active", lastError: null, errorCode: null, lastErrorAt: null, backoffLevel: 0 });
+  }
+  await updateProviderConnection(conn.id, update);
+  log.info("AUTH", `${conn.provider} | usage shows quota available, released ${released.length || "stale"} 429 lock(s) for ${conn.id?.slice(0, 8)}`);
+  return true;
+}
+
+function keyLimitResponse(status, type, code, message, retryAfterSec = null) {
+  const headers = { "Content-Type": "application/json", "x-should-retry": "false" };
+  if (retryAfterSec !== null) headers["Retry-After"] = String(retryAfterSec);
+  return new Response(JSON.stringify({ error: { message, type, code } }), { status, headers });
+}
+
+/** Return a 401/429 Response when an API key is expired or over its limit, else null. */
+export async function checkKeyLimits(record, now = new Date()) {
+  if (!record) return null;
+  const name = record.name || record.id;
+  if (isKeyExpired(record, now)) {
+    log.warn("AUTH", `key-limits: key "${name}" expired at ${record.expiresAt}`);
+    return keyLimitResponse(HTTP_STATUS.UNAUTHORIZED, "authentication_error", "key_expired",
+      `API key "${name}" expired at ${record.expiresAt}.`);
+  }
+  if (!record.limit) return null;
+  const status = keyLimitStatus(record, await getApiKeyPeriodUsage(record.key, record.limit.reset, now), now);
+  if (!status.blocked) return null;
+  const { type, value, reset } = record.limit;
+  const period = reset === "never" ? "total" : reset;
+  const used = formatLimitAmount(type, status.used);
+  log.warn("AUTH", `key-limits: key "${name}" used ${used} of its ${period} limit ${formatLimitAmount(type, value)}`);
+  const tail = status.resetsAt ? ` Resets at ${status.resetsAt}.` : " Raise the limit in the dashboard to continue.";
+  const retryAfterSec = status.resetsAt ? Math.max(1, Math.ceil((new Date(status.resetsAt) - now) / 1000)) : null;
+  return keyLimitResponse(HTTP_STATUS.RATE_LIMITED, "rate_limit_error", "quota_exceeded",
+    `API key "${name}" reached its ${period} limit of ${formatLimitAmount(type, value)} (${used} used).${tail}`, retryAfterSec);
 }
 
 /**

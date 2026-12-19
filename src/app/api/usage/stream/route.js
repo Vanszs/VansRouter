@@ -1,4 +1,4 @@
-import { getActiveRequests, statsEmitter } from "@/lib/usageDb";
+import { getActiveRequests, getActiveProviders, statsEmitter } from "@/lib/usageDb";
 import { SSE_HEADERS_DASHBOARD } from "open-sse/utils/sseConstants.js";
 
 export const dynamic = "force-dynamic";
@@ -17,12 +17,23 @@ export async function GET(request) {
         closed = true;
         statsEmitter.off("update", send);
         statsEmitter.off("pending", send);
+        statsEmitter.off("activity", sendActivity);
         clearInterval(keepalive);
         request.signal.removeEventListener("abort", close);
         try {
           controller.close();
         } catch {
           // The browser may already have cancelled the stream.
+        }
+      };
+
+      // The small activity frame must not wait for batched usage totals.
+      const sendActivity = () => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`event: activity\ndata: ${JSON.stringify(getActiveProviders())}\n\n`));
+        } catch {
+          close();
         }
       };
 
@@ -43,6 +54,8 @@ export async function GET(request) {
         close();
         return;
       }
+      statsEmitter.on("activity", sendActivity);
+      sendActivity();
       statsEmitter.on("update", send);
       statsEmitter.on("pending", send);
       await send();

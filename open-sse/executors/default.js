@@ -13,7 +13,7 @@ import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { getKimchiUserAgent } from "../utils/kimchiUserAgent.js";
-import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
+import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
 import { refreshCodebuddyToken } from "../services/tokenRefresh/providers/index.js";
 
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
@@ -103,6 +103,9 @@ export class DefaultExecutor extends BaseExecutor {
   }
 
   async execute(args) {
+    if (needsClaudeIdentity(this.provider, this.config.format, args.credentials)) {
+      await ensureClaudeAccountIdentity(args.credentials, args.proxyOptions, args.log);
+    }
     const accountCount = args.accountCount || 0;
     const maxAttempts = accountCount >= 5 ? 1 : (accountCount >= 3 ? 2 : TRANSIENT_BODY_MAX_ATTEMPTS);
     let attempt = 0;
@@ -234,7 +237,12 @@ export class DefaultExecutor extends BaseExecutor {
     }
 
     const withReasoning = injectReasoningContent({ provider: this.provider, model, body: transformed });
-    return this.ensureThinkingBudget(withReasoning, model);
+    return finalizeClaudeRequest(
+      this.ensureThinkingBudget(withReasoning, model),
+      this.provider,
+      this.config.format,
+      credentials
+    );
   }
 
   // ClinePass / OpenRouter-style thinking models burn all of max_tokens on reasoning
@@ -344,10 +352,10 @@ export class DefaultExecutor extends BaseExecutor {
     // Kimi or GLM answers on its own ids and never matches, so gateways that
     // would choke on unknown beta flags are left untouched.
     const clientBeta = credentials?.rawHeaders?.["anthropic-beta"];
-    const isClaudeModel = typeof model === "string" && /^claude-/.test(model);
-    if (clientBeta && (this.provider === "claude" || this.provider === "anthropic"
-      || (this.provider?.startsWith?.("anthropic-compatible-") && isClaudeModel))) {
+    if (this.provider === "anthropic" && clientBeta) {
       headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], clientBeta);
+    } else {
+      applyClaudeRequestHeaders(headers, this.provider, model, body, credentials);
     }
 
     // Claude OAuth: align x-claude-code-session-id with metadata.user_id.session_id if missing
@@ -360,8 +368,8 @@ export class DefaultExecutor extends BaseExecutor {
     }
     // Strip first-party Claude Code identity headers for non-Anthropic anthropic-compatible upstreams
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
-      const baseUrl = credentials?.providerSpecificData?.baseUrl || "";
-      const isOfficialAnthropic = baseUrl === "" || baseUrl.includes("api.anthropic.com");
+      const baseUrl = credentials?.runtimeTransport?.baseUrl || credentials?.providerSpecificData?.baseUrl || "";
+      const isOfficialAnthropic = isOfficialAnthropicBase(baseUrl);
       if (!isOfficialAnthropic) {
         // Some third-party Anthropic-compatible gateways require Bearer auth in
         // addition to x-api-key. Send both (x-api-key already set above) so
@@ -391,7 +399,9 @@ export class DefaultExecutor extends BaseExecutor {
       }
     }
 
-    if (stream && !this.config.preserveAccept) headers["Accept"] = "text/event-stream";
+    // Claude Code sends application/json even for streaming; Anthropic picks SSE
+    // from the body. Keep any provider-specific Accept set above.
+    if (stream && !this.config.preserveAccept && !headers["Accept"]) headers["Accept"] = "text/event-stream";
     return headers;
   }
 

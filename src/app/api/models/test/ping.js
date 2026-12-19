@@ -1,6 +1,8 @@
 import { getApiKeys } from "@/lib/localDb";
+import { isKindAllowed, isComboAllowed, isProviderAllowed } from "@/sse/services/auth.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
 import { getModelMeta } from "open-sse/config/providerModels.js";
+import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { UPDATER_CONFIG } from "@/shared/constants/config";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { unwrapClinepassEnvelope } from "open-sse/utils/clinepassEnvelope.js";
@@ -47,11 +49,38 @@ function createSilentWavFile() {
   return new Blob([buffer], { type: "audio/wav" });
 }
 
-async function getInternalHeaders() {
+async function isKeyAllowedForTarget(key, model, kind) {
+  if (!key) return false;
+  const targetKind = kind === "chat" || !kind ? "llm" : kind;
+  if (!isKindAllowed(key, targetKind)) return false;
+  if (typeof model === "string" && model) {
+    if (model.startsWith("combo/") || !model.includes("/")) {
+      if (!isComboAllowed(key, model)) return false;
+    } else {
+      const provider = resolveProviderId(model.split("/")[0]);
+      if (!(await isProviderAllowed(key, provider))) return false;
+    }
+  }
+  return true;
+}
+
+async function getInternalHeaders(model, kind) {
   let apiKey = null;
   try {
     const keys = await getApiKeys();
-    apiKey = keys.find((k) => k.isActive !== false)?.key || null;
+    const activeKeys = keys.filter((k) => k.isActive !== false && k.key);
+    const unrestricted = activeKeys.find((k) =>
+      k.allowedProviders == null && k.allowedCombos == null && k.allowedKinds == null
+    );
+    apiKey = (unrestricted || activeKeys[0])?.key || null;
+    if (!unrestricted) {
+      for (const key of activeKeys) {
+        if (await isKeyAllowedForTarget(key, model, kind)) {
+          apiKey = key.key;
+          break;
+        }
+      }
+    }
   } catch {}
 
   const headers = { "Content-Type": "application/json" };
@@ -61,7 +90,8 @@ async function getInternalHeaders() {
 }
 
 async function pingModelByKindImpl(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`) {
-  const headers = await getInternalHeaders();
+  const accessModel = typeof model === "string" ? stripModelContextMarker(model).model : model;
+  const headers = await getInternalHeaders(accessModel, kind);
   const start = Date.now();
 
   if (kind === "embedding") {

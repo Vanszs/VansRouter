@@ -24,8 +24,8 @@ export default function TokenSaverClient() {
   const [ponytailLevel, setPonytailLevel] = useState("full");
   const [codeAware, setCodeAware] = useState(false);
   const [kompress, setKompress] = useState(true);
-  const [customPromptEnabled, setCustomPromptEnabled] = useState(false);
-  const [customPrompt, setCustomPrompt] = useState("");
+  const [promptSettings, setPromptSettings] = useState(null);
+  const [reaAllowEnabled, setReaAllowEnabled] = useState(false);
   const [pxpipeEnabled, setPxpipeEnabled] = useState(false);
   const [guards, setGuards] = useState({
     loopGuard: true,
@@ -147,13 +147,9 @@ export default function TokenSaverClient() {
     patchSetting({ ponytailLevel: level });
   };
 
-  const handleCustomPromptEnabled = (value) => {
-    setCustomPromptEnabled(value);
-    patchSetting({ customPromptEnabled: value });
-  };
-
-  const handleCustomPromptBlur = () => {
-    patchSetting({ customPrompt });
+  const handleReaAllowEnabled = (value) => {
+    setReaAllowEnabled(value);
+    patchSetting({ reaAllowEnabled: value });
   };
 
   const togglePendingExtra = (extra) => {
@@ -217,8 +213,8 @@ export default function TokenSaverClient() {
           setCavemanLevel(data.cavemanLevel || "full");
           setPonytailEnabled(!!data.ponytailEnabled);
           setPonytailLevel(data.ponytailLevel || "full");
-          setCustomPromptEnabled(!!data.customPromptEnabled);
-          setCustomPrompt(data.customPrompt || "");
+          setPromptSettings({ enabled: !!data.customPromptEnabled, ...(data.customPromptConfig || { active: "", presets: [] }) });
+          setReaAllowEnabled(!!data.reaAllowEnabled);
           setPxpipeEnabled(!!data.pxpipeEnabled);
           if (typeof data.pxpipeMinChars === "number") setPxpipeMinChars(data.pxpipeMinChars);
           setGuards({
@@ -301,11 +297,10 @@ export default function TokenSaverClient() {
         handlePonytailLevel={handlePonytailLevel}
         ponytailLevel={ponytailLevel}
         handlePonytailEnabled={handlePonytailEnabled}
-        customPromptEnabled={customPromptEnabled}
-        customPrompt={customPrompt}
-        setCustomPrompt={setCustomPrompt}
-        handleCustomPromptEnabled={handleCustomPromptEnabled}
-        handleCustomPromptBlur={handleCustomPromptBlur}
+        promptSettings={promptSettings}
+        setPromptSettings={setPromptSettings}
+        reaAllowEnabled={reaAllowEnabled}
+        handleReaAllowEnabled={handleReaAllowEnabled}
         pxpipeChipClass={pxpipeChipClass}
         pxpipeStatusLabel={pxpipeStatusLabel}
         setShowPxpipeModal={setShowPxpipeModal}
@@ -468,6 +463,10 @@ export default function TokenSaverClient() {
                   {copied ? "Copied" : "Copy"}
                 </Button>
               </div>
+              <p className="text-sm text-text-muted">
+                If pip reports an externally managed Python environment, install with{" "}
+                <code>{`pipx install "headroom-ai[proxy]"`}</code>.
+              </p>
             </div>
           )}
           {headroomActionError && (

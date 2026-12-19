@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getApiKeys, createApiKey } from "@/lib/localDb";
+import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
+import { keyLimitStatus, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
+import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +11,11 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const keys = await getApiKeys();
+    // Current-period usage for the dashboard meter; only keys with a limit/expiry.
+    for (const k of keys) {
+      const usage = k.limit ? await getApiKeyPeriodUsage(k.key, k.limit.reset) : null;
+      k.limitStatus = keyLimitStatus(k, usage);
+    }
     return NextResponse.json({ keys });
   } catch (error) {
     console.log("Error fetching keys:", error);
@@ -19,15 +27,33 @@ export async function GET() {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { name } = body;
+    const { name, note } = body;
 
-    if (!name) {
+    if (!name || typeof name !== "string" || !name.trim()) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }
+    const trimmedName = name.trim();
+    if (trimmedName.length > API_KEY_NAME_MAX_LENGTH) {
+      return NextResponse.json({ error: `Name must be ${API_KEY_NAME_MAX_LENGTH} characters or fewer` }, { status: 400 });
+    }
+    let cleanNote = null;
+    if (note !== undefined && note !== null) {
+      if (typeof note !== "string") {
+        return NextResponse.json({ error: "Note must be a string" }, { status: 400 });
+      }
+      const trimmedNote = note.trim();
+      if (trimmedNote.length > API_KEY_NOTE_MAX_LENGTH) {
+        return NextResponse.json({ error: `Note must be ${API_KEY_NOTE_MAX_LENGTH} characters or fewer` }, { status: 400 });
+      }
+      cleanNote = trimmedNote || null;
+    }
+
+    const limits = validateKeyLimitInput(body);
+    if (!limits.ok) return NextResponse.json({ error: limits.error }, { status: 400 });
 
     // Always get machineId from server
     const machineId = await getConsistentMachineId();
-    const apiKey = await createApiKey(name, machineId);
+    const apiKey = await createApiKey(trimmedName, machineId, { ...limits.value, note: cleanNote });
 
     return NextResponse.json({
       key: apiKey.key,

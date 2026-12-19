@@ -4,6 +4,8 @@
  * Used when client requests non-streaming but provider forces streaming (e.g., Codex)
  */
 
+import { readResponsesJsonChunk } from "../utils/responsesJsonIdleTimeout.js";
+
 /**
  * Process a single SSE message and update state accordingly.
  */
@@ -69,14 +71,22 @@ export async function convertResponsesStreamToJson(stream) {
     items: new Map()
   };
 
-  for await (const value of stream) {
-    buffer += decoder.decode(value, { stream: true });
-    const messages = buffer.split("\n\n");
-    buffer = messages.pop() || "";
+  const reader = stream.getReader();
+  try {
+    while (true) {
+      const { done, value } = await readResponsesJsonChunk(reader);
+      if (done) break;
 
-    for (const msg of messages) {
-      processSSEMessage(msg, state);
+      buffer += decoder.decode(value, { stream: true });
+      const messages = buffer.split("\n\n");
+      buffer = messages.pop() || "";
+
+      for (const msg of messages) {
+        processSSEMessage(msg, state);
+      }
     }
+  } finally {
+    reader.releaseLock();
   }
 
   // Flush decoder before processing the final event.
