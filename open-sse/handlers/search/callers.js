@@ -151,6 +151,24 @@ async function buildPerplexityRequest(config, params) {
   };
 }
 
+function buildDesearchRequest(config, { query, offset, token }) {
+  const url = new URL(config.baseUrl);
+  url.searchParams.set("query", query);
+  if (offset != null) {
+    if (!Number.isInteger(offset) || offset < 0 || offset > 100) {
+      throw new Error("Desearch search offset must be an integer between 0 and 100");
+    }
+    url.searchParams.set("start", String(offset));
+  }
+  return {
+    url: url.toString(),
+    init: {
+      method: config.method,
+      headers: { Accept: "application/json", Authorization: token },
+    },
+  };
+}
+
 async function buildExaRequest(config, params) {
   const body = buildExaBody(params);
   return {
@@ -441,6 +459,7 @@ async function buildGlmSearchRequest(config, params) {
 const BUILDERS = {
   "serper": buildSerperRequest,
   "brave-search": buildBraveRequest,
+  "desearch": buildDesearchRequest,
   "perplexity": buildPerplexityRequest,
   "exa": buildExaRequest,
   "tavily": buildTavilyRequest,

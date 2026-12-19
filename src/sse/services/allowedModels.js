@@ -252,7 +252,8 @@ function comboSeatCapabilities(seat) {
   const slash = seat.indexOf("/");
   if (slash <= 0) return null;
   const alias = seat.slice(0, slash);
-  return getCapabilitiesForModel(ALIAS_TO_PROVIDER_ID[alias] || alias, seat.slice(slash + 1));
+  const modelId = seat.slice(slash + 1).replace(/\([^()]+\)\s*$/, "");
+  return getCapabilitiesForModel(ALIAS_TO_PROVIDER_ID[alias] || alias, modelId);
 }
 
 // Nested combo names are valid seats — the model selector exposes them and

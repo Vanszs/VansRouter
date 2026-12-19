@@ -4,6 +4,24 @@ export function hasUnicodePropertyEscape(pattern) {
   return typeof pattern === "string" && UNICODE_PROPERTY_ESCAPE.test(pattern);
 }
 
+function hasLookaround(pattern) {
+  if (typeof pattern !== "string") return false;
+  let inCharacterClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === "\\") {
+      i++;
+    } else if (inCharacterClass) {
+      if (char === "]") inCharacterClass = false;
+    } else if (char === "[") {
+      inCharacterClass = true;
+    } else if (char === "(" && /^\(\?<?[=!]/.test(pattern.slice(i, i + 4))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function stripNode(node, stats) {
   if (Array.isArray(node)) {
     let changed = false;
@@ -19,21 +37,25 @@ function stripNode(node, stats) {
   let changed = false;
   const next = {};
   for (const [key, value] of Object.entries(node)) {
-    if (key === "pattern" && hasUnicodePropertyEscape(value)) {
+    if ((key === "pattern" && (hasUnicodePropertyEscape(value) || hasLookaround(value))) || key === "uniqueItems") {
       stats.removed++;
       changed = true;
       continue;
     }
-    if (key === "properties" && value && typeof value === "object" && !Array.isArray(value)) {
-      let propertiesChanged = false;
-      const properties = {};
-      for (const [propertyName, propertySchema] of Object.entries(value)) {
-        const cleaned = stripNode(propertySchema, stats);
-        if (cleaned !== propertySchema) propertiesChanged = true;
-        properties[propertyName] = cleaned;
+    if ((key === "properties" || key === "$defs" || key === "definitions") && value && typeof value === "object" && !Array.isArray(value)) {
+      let mapChanged = false;
+      const mapped = {};
+      for (const [entryKey, entrySchema] of Object.entries(value)) {
+        const cleaned = stripNode(entrySchema, stats);
+        if (cleaned !== entrySchema) mapChanged = true;
+        mapped[entryKey] = cleaned;
       }
-      if (propertiesChanged) changed = true;
-      next[key] = propertiesChanged ? properties : value;
+      if (mapChanged) changed = true;
+      next[key] = mapChanged ? mapped : value;
+      continue;
+    }
+    if (key === "default" || key === "enum") {
+      next[key] = value;
       continue;
     }
     const cleaned = stripNode(value, stats);

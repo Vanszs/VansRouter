@@ -1,4 +1,5 @@
 import { DefaultExecutor } from "./default.js";
+import { normalizeCodeBuddyStream } from "../utils/codebuddyStream.js";
 import {
   neutralizeCodeBuddyChannelIdentity,
   compactOversizedTools,
@@ -24,7 +25,16 @@ export class CodeBuddyExecutor extends DefaultExecutor {
     const result = await super.execute(input);
     const resp = result instanceof Response ? result : result?.response;
     captureRotatedToken(resp, input.credentials);
-    return result;
+    if (!resp?.ok || !resp.body || !resp.headers.get("content-type")?.includes("text/event-stream")) return result;
+    const headers = new Headers(resp.headers);
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    const normalized = new Response(normalizeCodeBuddyStream(resp.body), {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers,
+    });
+    return result instanceof Response ? normalized : { ...result, response: normalized };
   }
 
   parseError(response, bodyText) {

@@ -3,6 +3,8 @@ import { CODEX_CLI_VERSION } from "open-sse/config/appConstants.js";
 import { GROK_CLI_PAGER_USER_AGENT, GROK_CLI_VERSION } from "open-sse/config/grokCli.js";
 import { NOUS_CHAT_COMPLETIONS_URL, NOUS_VALIDATION_MODEL } from "open-sse/services/nous.js";
 import { KILOCODE_CONFIG, KIMCHI_CONFIG } from "@/lib/oauth/constants/oauth";
+import { OPENCODE_CONSOLE_OAUTH } from "open-sse/providers/shared.js";
+import { GOOGLE_AI_PLAN_USER_AGENT } from "open-sse/providers/registry/google-ai-plan.js";
 
 // Per-provider test endpoints: which URL to probe, which auth header to
 // use, and which response codes still count as a live connection.
@@ -28,6 +30,16 @@ export const OAUTH_TEST_CONFIG = {
     method: "GET",
     authHeader: "Authorization",
     authPrefix: "Bearer ",
+    refreshable: true,
+  },
+  "google-ai-plan": {
+    url: "https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota",
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json", "User-Agent": GOOGLE_AI_PLAN_USER_AGENT },
+    acceptStatuses: [400],
+    acceptBodyPattern: /not supported for per-user quota|aren't supported for this request|isn't supported for this request/i,
     refreshable: true,
   },
   antigravity: {
@@ -175,6 +187,22 @@ export const OAUTH_TEST_CONFIG = {
     softFailMessage: {
       402: "Connected, but MiniMax Code credits are exhausted. Add credits to continue.",
     },
+    refreshable: true,
+  },
+  "opencode-go": {
+    url: `${OPENCODE_CONSOLE_OAUTH.server}/api/user`,
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json", "User-Agent": OPENCODE_CONSOLE_OAUTH.userAgent },
+    refreshable: true,
+  },
+  "opencode-zen": {
+    url: `${OPENCODE_CONSOLE_OAUTH.server}/api/user`,
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json", "User-Agent": OPENCODE_CONSOLE_OAUTH.userAgent },
     refreshable: true,
   },
 };

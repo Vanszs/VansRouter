@@ -1,11 +1,15 @@
 "use strict";
 
-// Rewrite Antigravity IDE markers on generation requests so upstream AG 2.x
-// backend accepts them. Catalog and other passthrough requests retain the
-// client's current identity. Hardcoded MVP — toggle/version configurable later.
+// Single source for the Antigravity Hub identity (version + User-Agent).
+// Kept import-free CJS so the MITM proxy (CJS) and open-sse/providers/shared.js
+// (ESM) both read the same constant and cannot drift.
 
-const ANTIGRAVITY_IDE_VERSION = "2.22.0";
+const ANTIGRAVITY_IDE_VERSION = "2.33.0";
 const ANTIGRAVITY_IDE_VERSION_OVERRIDE_ENABLED = true;
+
+function buildAntigravityUserAgent(version = ANTIGRAVITY_IDE_VERSION) {
+  return `antigravity/hub/${version} darwin/arm64`;
+}
 
 function shouldRewriteMetadata(metadata) {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return false;
@@ -16,7 +20,7 @@ function shouldRewriteMetadata(metadata) {
 
 function rewriteAntigravityUserAgent(userAgent, version) {
   if (typeof userAgent !== "string" || !userAgent.includes("antigravity/")) return userAgent;
-  return userAgent.replace(/antigravity\/[^\s]+/, `antigravity/${version}`);
+  return userAgent.replace(/antigravity\/(hub\/|ide\/)?[^\s]+/, (_, channel = "") => `antigravity/${channel}${version}`);
 }
 
 function applyAntigravityIdeVersionOverride(bodyBuffer, headers, requestUrl) {
@@ -47,6 +51,7 @@ function applyAntigravityIdeVersionOverride(bodyBuffer, headers, requestUrl) {
 
 module.exports = {
   ANTIGRAVITY_IDE_VERSION,
+  buildAntigravityUserAgent,
   applyAntigravityIdeVersionOverride,
   rewriteAntigravityUserAgent,
 };

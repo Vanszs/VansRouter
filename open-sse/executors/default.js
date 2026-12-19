@@ -5,6 +5,8 @@ import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, apply
 import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION } from "../config/appConstants.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
+import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
+import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
 import { getCachedClaudeHeaders } from "../utils/claudeHeaderCache.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
@@ -107,6 +109,11 @@ export class DefaultExecutor extends BaseExecutor {
     while (true) {
       const result = await super.execute(args);
       attempt++;
+      if (this.config.format === "gemini" && result?.response?.ok && wantsGeminiLongDecode(this.provider, args.model, result.transformedBody?.generationConfig)) {
+        const nextHop = async (continuationToken) =>
+          (await super.execute({ ...args, body: { ...args.body, continuationToken } })).response;
+        return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log });
+      }
       if (attempt >= maxAttempts) return result;
       // Streams bypass body peeking: buffering up to 8KB here delays TTFT.
       if (args.stream || !result.response?.ok || result.response.status >= 500) return result;
@@ -413,6 +420,9 @@ export class DefaultExecutor extends BaseExecutor {
       kimi: () => this.refreshKimi(credentials, proxyOptions),
       "kimi-coding": () => this.refreshKimi(credentials, proxyOptions),
       kilocode: () => this.refreshKilocode(credentials.refreshToken, proxyOptions),
+      // Console device grant is JSON, declared by oauth.refresh.encoding
+      "opencode-go": () => this.refreshFromGrant(credentials, proxyOptions),
+      "opencode-zen": () => this.refreshFromGrant(credentials, proxyOptions),
       // CodeBuddy's access token lives ~1 year, so the pre-flight expiry check
       // never fires; without this entry a 401 could not be retried with a fresh
       // token and the connection stayed broken until re-auth. Manual token paste
@@ -471,7 +481,7 @@ export class DefaultExecutor extends BaseExecutor {
   async refreshKiro(refreshToken, proxyOptions = null) {
     const response = await proxyAwareFetch(PROVIDERS.kiro.tokenUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "kiro-cli/1.0.0" },
+      headers: { "Content-Type": "application/json", "Accept": "application/json", ...buildKiroIdentityHeaders({ refreshToken }) },
       body: JSON.stringify({ refreshToken })
     }, proxyOptions);
     if (!response.ok) return null;

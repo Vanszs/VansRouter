@@ -32,6 +32,7 @@ export function extractUsageFromResponse(responseBody) {
       completion_tokens: u.output_tokens || 0,
       cache_read_input_tokens: u.cache_read_input_tokens,
       cache_creation_input_tokens: u.cache_creation_input_tokens,
+      cache_creation_1h_input_tokens: u.cache_creation?.ephemeral_1h_input_tokens,
       cached_tokens: u.input_tokens_details?.cached_tokens ?? u.cached_tokens
     };
   }

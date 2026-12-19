@@ -142,15 +142,22 @@ export function decryptZedAccessToken(encryptedAccessToken, privateKeyVerifier) 
       )
       .toString("utf8");
   } catch (oaepError) {
+    const message = oaepError instanceof Error ? oaepError.message : String(oaepError);
     try {
-      return crypto
+      const text = crypto
         .privateDecrypt(
           { key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
           encrypted,
         )
         .toString("utf8");
-    } catch {
-      const message = oaepError instanceof Error ? oaepError.message : String(oaepError);
+      // PKCS#1 v1.5 unpadding is not integrity-checked: implicit rejection returns random bytes.
+      // Require something shaped like a token: printable ASCII, 16+ characters.
+      if (!/^[\x20-\x7e\r\n\t]{16,}$/.test(text)) {
+        throw new Error(`Failed to decrypt Zed access token: ${message}`);
+      }
+      return text;
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("Failed to decrypt Zed access token")) throw err;
       throw new Error(`Failed to decrypt Zed access token: ${message}`);
     }
   }

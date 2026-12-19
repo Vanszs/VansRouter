@@ -72,6 +72,10 @@ import muse from "./providers/muse.js";
 import nous from "./providers/nous.js";
 import minimaxCode from "./providers/minimax-code.js";
 import minimaxCodeGlobal from "./providers/minimax-code-global.js";
+import opencodeConsole from "./providers/opencode-console.js";
+import googleAiPlan from "./providers/google-ai-plan.js";
+import chatgpt from "./providers/chatgpt.js";
+import opendesign from "./providers/opendesign.js";
 
 export { extractCodexAccountInfo, fetchKiroProfileArn };
 
@@ -1499,6 +1503,11 @@ const PROVIDERS = {
   nous,
   "minimax-code": minimaxCode,
   "minimax-code-global": minimaxCodeGlobal,
+  "opencode-go": opencodeConsole,
+  "opencode-zen": opencodeConsole,
+  "google-ai-plan": googleAiPlan,
+  chatgpt,
+  "opendesign-go": opendesign,
 };
 
 /**
@@ -1551,6 +1560,7 @@ export async function generateAuthData(providerName, redirectUri, meta) {
     flowType: provider.flowType,
     fixedPort: provider.fixedPort,
     callbackPath: provider.callbackPath || "/callback",
+    ...(config.nonce ? { nonce: config.nonce } : {}),
   };
 }
 
@@ -1644,7 +1654,12 @@ export async function pollForToken(providerName, deviceCode, codeVerifier, extra
     }
   }
 
-  return { success: false, error: result.data.error, errorDescription: result.data.error_description };
+  return {
+    success: false,
+    error: result.data.error,
+    errorDescription: result.data.error_description,
+    ...(result.fatal ? { fatal: true } : {}),
+  };
 }
 
 // Run-once guard across the process lifetime

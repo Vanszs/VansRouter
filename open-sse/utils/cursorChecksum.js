@@ -7,6 +7,7 @@
 
 import crypto from "node:crypto";
 import { CURSOR_IDE_COMMIT, CURSOR_IDE_VERSION } from "../providers/shared.js";
+import { isEncryptedCursorSecret } from "./cursorSession.js";
 
 const UUID_DNS = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
 
@@ -87,6 +88,9 @@ export function generateCursorChecksum(machineId) {
  * @returns {Object} - Headers object
  */
 export function buildCursorHeaders(accessToken, machineId = null, ghostMode = true) {
+  if (isEncryptedCursorSecret(accessToken)) {
+    throw new Error("Cursor access token is still encrypted at rest (cursor-safe-storage). Import the decrypted session.");
+  }
   // Clean token if it has prefix
   const cleanToken = accessToken.includes("::")
     ? accessToken.split("::")[1]

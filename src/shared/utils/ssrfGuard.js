@@ -83,6 +83,33 @@ export async function guardedFetch(rawUrl, options = {}) {
 }
 
 
+function isTrustedOrigin(rawUrl, trustedOrigins) {
+  if (!trustedOrigins.length) return false;
+  try {
+    return trustedOrigins.includes(new URL(rawUrl).origin);
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchPublic(url, init = {}, { maxRedirects = 5, trustedOrigins = [] } = {}) {
+  const assertAllowed = async (target) => {
+    if (!isTrustedOrigin(target, trustedOrigins)) await assertPublicUrl(target);
+  };
+  await assertAllowed(url);
+  let currentUrl = url;
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(currentUrl, { ...init, redirect: "manual" });
+    if (res.status < 300 || res.status >= 400) return res;
+    const location = res.headers.get("location");
+    if (!location) return res;
+    if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
+    const nextUrl = new URL(location, currentUrl).toString();
+    await assertAllowed(nextUrl);
+    currentUrl = nextUrl;
+  }
+}
+
 // Source embedded in edge/serverless relays; keep it dependency-free.
 export const RELAY_TARGET_GUARD_SOURCE = `function assertTrustedTarget(rawUrl) {
   const parsed = new URL(rawUrl);

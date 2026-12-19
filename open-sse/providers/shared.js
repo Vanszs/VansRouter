@@ -1,5 +1,9 @@
 import { setClaudeCliFallback } from "../utils/claudeCliVersion.js";
 import { platform, arch } from "os";
+// The version and the UA builder live in the MITM module (CJS): it also owns
+// the intercepted-client rewrite, so both layers share one source and cannot
+// drift. ESM importing CJS is natively supported; the reverse is not.
+import { ANTIGRAVITY_IDE_VERSION, buildAntigravityUserAgent } from "../../src/mitm/antigravityIdeVersion.js";
 
 // === OS/Arch helpers (Stainless fingerprint) ===
 export function mapStainlessOs() {
@@ -92,12 +96,12 @@ export const KIMI_CODING_BASE_URL = "https://api.kimi.com/coding/v1/messages";
 export const OPENAI_COMPAT_BASE = "https://api.openai.com/v1";
 export const ANTHROPIC_COMPAT_BASE = "https://api.anthropic.com/v1";
 
-// Official Antigravity IDE Desktop 2.22.0 fingerprint captured from macOS arm64.
+// Official Antigravity Hub Desktop fingerprint captured from macOS arm64.
 // Keep this static even when 9router runs on Linux: the provider profile is
-// intentionally matching the IDE client, not the server host.
-export const ANTIGRAVITY_IDE_VERSION = "2.22.0";
+// intentionally matching the Hub client, not the server host.
+export { ANTIGRAVITY_IDE_VERSION };
 export const ANTIGRAVITY_IDE_BASE_URL = "https://daily-cloudcode-pa.googleapis.com";
-export const ANTIGRAVITY_IDE_USER_AGENT = `antigravity/ide/${ANTIGRAVITY_IDE_VERSION} darwin/arm64`;
+export const ANTIGRAVITY_IDE_USER_AGENT = buildAntigravityUserAgent(ANTIGRAVITY_IDE_VERSION);
 
 // Antigravity OAuth client credentials (public CLI client — duplicated in usage.js + src/lib/oauth)
 export const ANTIGRAVITY_OAUTH_CLIENT = {
@@ -109,4 +113,17 @@ export const ANTIGRAVITY_OAUTH_CLIENT = {
 export const GOOGLE_OAUTH_CLIENT = {
   clientId: "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com",
   clientSecret: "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"
+};
+
+// OpenCode Console device sign-in — the account behind both OpenCode Go and Zen billing.
+// Public device-flow client id shared by the official CLI and desktop app.
+export const OPENCODE_CONSOLE_OAUTH = {
+  clientId: "opencode-cli",
+  server: "https://opencode.ai/console",
+  deviceCodeUrl: "https://opencode.ai/console/auth/device/code",
+  tokenUrl: "https://opencode.ai/console/auth/device/token",
+  refreshUrl: "https://opencode.ai/console/auth/device/token",
+  refresh: { encoding: "json" },
+  refreshLeadMs: 5 * 60 * 1000,
+  userAgent: "opencode/1.18.31"
 };

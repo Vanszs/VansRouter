@@ -1,5 +1,7 @@
-import { PROVIDERS } from "../config/providers.js";
+import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
 import { OAUTH_ENDPOINTS, REFRESH_LEAD_MS } from "../config/appConstants.js";
+import { dedupRefresh } from "./tokenRefresh/dedup.js";
+import { refreshGoogleAiPlanToken } from "./googleAiPlanAuth.js";
 import {
   refreshXaiToken,
   refreshAccessToken,
@@ -138,11 +140,141 @@ function vertexRefreshHandler(c, log) {
   return refreshVertexToken(saJson, log);
 }
 
+const CHATGPT_UNRECOVERABLE_CODES = new Set([
+  "invalid_grant",
+  "invalid_refresh_token",
+  "token_expired",
+  "refresh_token_expired",
+  "refresh_token_invalidated",
+  "refresh_token_reused",
+  "invalid_client",
+]);
+
+function chatgptEarliestRefreshMs(value) {
+  if (typeof value === "number") return value * 1000;
+  if (typeof value === "string") return Date.parse(value);
+  return 0;
+}
+
+export async function refreshOpencodeToken(refreshToken, log) {
+  const tokenUrl = PROVIDER_OAUTH["opencode-go"]?.tokenUrl;
+  if (!tokenUrl || !refreshToken) return null;
+  return dedupRefresh("opencode-console", refreshToken, async () => {
+    try {
+      const response = await fetch(tokenUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": PROVIDER_OAUTH["opencode-go"]?.userAgent || "opencode",
+        },
+        body: JSON.stringify({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: PROVIDER_OAUTH["opencode-go"]?.clientId,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.error) {
+        if (response.status === 400 && data?.error === "invalid_grant") {
+          log?.warn?.("TOKEN_REFRESH", "OpenCode Console refresh token rejected — sign-in gone");
+          return { error: "invalid_grant" };
+        }
+        log?.error?.("TOKEN_REFRESH", "Failed to refresh OpenCode Console token", {
+          status: response.status,
+          error: data?.error || `HTTP ${response.status}`,
+        });
+        return null;
+      }
+      if (!data?.access_token) {
+        log?.error?.("TOKEN_REFRESH", "OpenCode Console refresh returned no access_token");
+        return null;
+      }
+      return {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || refreshToken,
+        expiresIn: data.expires_in,
+        ...(data.org_id ? { providerSpecificData: { orgId: data.org_id } } : {}),
+      };
+    } catch (error) {
+      log?.error?.("TOKEN_REFRESH", `Error refreshing OpenCode Console token: ${error.message}`);
+      return null;
+    }
+  }, log);
+}
+
+export async function refreshChatgptToken(credentials, log) {
+  const clientId = credentials?.providerSpecificData?.clientId;
+  if (typeof clientId !== "string" || !clientId.startsWith("oaiapp_") || !credentials?.refreshToken) {
+    log?.warn?.("TOKEN_REFRESH", "ChatGPT refresh needs the issued client id; re-login required");
+    return { error: "unrecoverable_refresh_error", code: "invalid_client" };
+  }
+
+  const earliestMs = chatgptEarliestRefreshMs(credentials.providerSpecificData?.earliestRefreshAt);
+  const expiresMs = Date.parse(credentials.expiresAt || "");
+  if (Number.isFinite(earliestMs) && earliestMs > Date.now()) {
+    if (credentials.accessToken && expiresMs > Date.now()) {
+      return {
+        accessToken: credentials.accessToken,
+        refreshToken: credentials.refreshToken,
+        expiresAt: credentials.expiresAt,
+        providerSpecificData: credentials.providerSpecificData,
+      };
+    }
+    return { error: "temporary_refresh_error", code: "refresh_not_ready", status: 503 };
+  }
+
+  try {
+    const { CHATGPT_RESOURCE, CHATGPT_TOKEN_URL } = await import("../config/chatgpt.js");
+    const response = await fetch(CHATGPT_TOKEN_URL, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: clientId,
+        refresh_token: credentials.refreshToken,
+        resource: CHATGPT_RESOURCE,
+      }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      const code = typeof body?.error === "string" ? body.error : body?.error?.code;
+      if (CHATGPT_UNRECOVERABLE_CODES.has(code)) return { error: "unrecoverable_refresh_error", code };
+      return { error: "temporary_refresh_error", status: response.status };
+    }
+
+    const tokens = await response.json();
+    if (!tokens?.access_token || !tokens?.expires_in) return null;
+    return {
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token || credentials.refreshToken,
+      expiresIn: tokens.expires_in,
+      expiresAt: new Date(Date.now() + tokens.expires_in * 1000).toISOString(),
+      ...(tokens.id_token ? { idToken: tokens.id_token } : {}),
+      providerSpecificData: {
+        ...credentials.providerSpecificData,
+        earliestRefreshAt: tokens.earliest_refresh_at ?? null,
+        ...(tokens.scope !== undefined
+          ? { scopes: String(tokens.scope).split(/\s+/).filter(Boolean) }
+          : {}),
+      },
+    };
+  } catch (error) {
+    log?.warn?.("TOKEN_REFRESH", `ChatGPT refresh failed: ${error?.message || error}`);
+    return null;
+  }
+}
+
 const REFRESH_HANDLERS = {
   "gemini-cli": (c, log) => refreshGoogleToken(c.refreshToken, PROVIDERS["gemini-cli"].clientId, PROVIDERS["gemini-cli"].clientSecret, log),
   antigravity: (c, log) => refreshGoogleToken(c.refreshToken, PROVIDERS.antigravity.clientId, PROVIDERS.antigravity.clientSecret, log),
+  "google-ai-plan": (c, log) => refreshGoogleAiPlanToken(c, log),
   claude: (c, log) => refreshClaudeOAuthToken(c.refreshToken, log),
   codex: (c, log) => refreshCodexToken(c.refreshToken, log),
+  chatgpt: (c, log) => refreshChatgptToken(c, log),
   qwen: (c, log) => refreshQwenToken(c.refreshToken, log),
   iflow: (c, log) => refreshIflowToken(c.refreshToken, log),
   github: (c, log) => refreshGitHubToken(c.refreshToken, log),
@@ -164,6 +296,8 @@ const REFRESH_HANDLERS = {
   "minimax-code": (c, log) => refreshMiniMaxCodeToken("minimax-code", c.refreshToken, log),
   "minimax-code-global": (c, log) => refreshMiniMaxCodeToken("minimax-code-global", c.refreshToken, log),
   nous: (c, log) => refreshNousToken(c.refreshToken, log),
+  "opencode-go": (c, log) => refreshOpencodeToken(c.refreshToken, log),
+  "opencode-zen": (c, log) => refreshOpencodeToken(c.refreshToken, log),
   vertex: vertexRefreshHandler,
   "vertex-partner": vertexRefreshHandler
 };

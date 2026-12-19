@@ -17,9 +17,11 @@ const MODEL_MAP = imageConfig().modelMap || {};
 // "constructor", which would build nonsense URLs. Resolve own keys only.
 const lookup = (model) => (Object.hasOwn(MODEL_MAP, model) ? MODEL_MAP[model] : undefined);
 
-// modelMap values are either a bare path (text-to-image) or { path, task }.
+// modelMap values are either a bare path (text-to-image) or { path, task, imageField }.
 const mappingPath = (entry) => (typeof entry === "string" ? entry : entry.path);
 const mappingTask = (entry) => (typeof entry === "string" ? "text-to-image" : entry.task || "text-to-image");
+const mappingImageField = (entry) => (typeof entry === "object" && entry.imageField) || "image_urls";
+const isFalPath = (entry) => String(mappingPath(entry) || "").startsWith("fal-ai/");
 
 // A connection may point at its own endpoint (self-hosted TGI container). That endpoint
 // knows its own model ids, so the router mapping does not apply and the Hub id passes through.
@@ -28,19 +30,49 @@ function customBaseUrl(creds) {
   return typeof url === "string" && url.trim() ? url.trim().replace(/\/+$/, "") : null;
 }
 
-// The router's image-to-image payload wants raw base64 — not a data URL, not a URL.
-// Accept every shape our own callers use (data URL, bare base64, remote URL, array).
-async function sourceImage(body) {
-  const raw = body?.image || (Array.isArray(body?.images) ? body.images[0] : null);
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  const value = raw.trim();
+const customRequests = new WeakSet();
+
+function sourceRefs(body) {
+  const refs = []
+    .concat(body?.image ?? [])
+    .concat(Array.isArray(body?.images) ? body.images : []);
+  return refs.filter((ref) => typeof ref === "string" && ref.trim()).map((ref) => ref.trim());
+}
+
+async function rawBase64(value) {
   if (/^https?:\/\//i.test(value)) return await urlToBase64(value);
   const match = /^data:image\/[^;]+;base64,(.+)$/i.exec(value);
   return match ? match[1] : value;
 }
 
+function falImageRef(value) {
+  if (/^https?:\/\//i.test(value) || /^data:/i.test(value)) return value;
+  return `data:image/png;base64,${value}`;
+}
+
+function falImageSize(size) {
+  const match = /^(\d{2,5})x(\d{2,5})$/.exec(String(size || "").trim());
+  return match ? { width: Number(match[1]), height: Number(match[2]) } : undefined;
+}
+
+function missingImage(model) {
+  return new Error(
+    `HuggingFace: model "${model}" requires a source image. ` +
+      `Send it as "image" (or "images") in the request body.`
+  );
+}
+
+async function falImageToBase64(image) {
+  const url = typeof image === "string" ? image : image?.url;
+  if (typeof url !== "string" || !url) return null;
+  const match = /^data:[^;]+;base64,(.+)$/i.exec(url);
+  if (match) return match[1];
+  if (/^https?:\/\//i.test(url)) return await urlToBase64(url);
+  return null;
+}
+
 export default {
-  buildUrl: (model, creds) => {
+  buildUrl: (model, creds, body) => {
     const override = customBaseUrl(creds);
     if (override) {
       // The model id is client-controlled; on a custom endpoint it lands in a URL path
@@ -48,6 +80,7 @@ export default {
       if (model.includes("..") || model.includes("//") || /[?#]/.test(model)) {
         throw new Error(`HuggingFace: invalid model ID "${model}"`);
       }
+      if (body && typeof body === "object") customRequests.add(body);
       return `${override}/${model}`;
     }
 
@@ -70,23 +103,43 @@ export default {
   buildBody: async (model, body) => {
     const entry = lookup(model);
     const task = mappingTask(entry || "");
+    const refs = sourceRefs(body);
 
-    if (task === "image-to-image") {
-      const image = await sourceImage(body);
-      if (!image) {
-        throw new Error(
-          `HuggingFace: model "${model}" requires a source image. ` +
-            `Send it as "image" (or "images") in the request body.`
-        );
+    if (!entry || !isFalPath(entry) || customRequests.has(body)) {
+      if (task === "image-to-image") {
+        if (refs.length === 0) throw missingImage(model);
+        return { inputs: await rawBase64(refs[0]), parameters: { prompt: body.prompt } };
       }
-      // inputs carries the source image; the prompt moves under parameters.
-      return { inputs: image, parameters: { prompt: body.prompt } };
+      return { inputs: body.prompt };
     }
 
-    return { inputs: body.prompt };
+    const req = { prompt: body.prompt, sync_mode: true };
+    const n = Number(body.n);
+    if (Number.isInteger(n) && n > 1) req.num_images = n;
+    const imageSize = falImageSize(body.size);
+    if (imageSize) req.image_size = imageSize;
+    if (task === "image-to-image") {
+      if (refs.length === 0) throw missingImage(model);
+      const field = mappingImageField(entry);
+      if (field === "image_url") req.image_url = falImageRef(refs[0]);
+      else req[field] = refs.map(falImageRef);
+    }
+    return req;
   },
-  // HF returns raw image bytes — convert to b64_json
+  // fal paths answer JSON ({ images: [{ url }] }); self-hosted endpoints answer raw image bytes.
   async parseResponse(response) {
+    const type = response.headers?.get?.("content-type") || "";
+    if (type.includes("application/json")) {
+      const json = await response.json();
+      const images = Array.isArray(json.images) ? json.images : json.image ? [json.image] : [];
+      const data = [];
+      for (const image of images) {
+        const b64 = await falImageToBase64(image);
+        if (b64) data.push({ b64_json: b64 });
+      }
+      if (data.length === 0) throw new Error("HuggingFace: provider returned no image");
+      return { created: nowSec(), data };
+    }
     const buf = await response.arrayBuffer();
     const base64 = Buffer.from(buf).toString("base64");
     return { created: nowSec(), data: [{ b64_json: base64 }] };

@@ -1,7 +1,31 @@
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { HTTP_STATUS, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
-import { getModelUpstreamId } from "../config/providerModels.js";
+import { getModelMeta, getModelUpstreamId } from "../config/providerModels.js";
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export function validateSystemonePayload(body, provider, model, customPayloadShape = null) {
+  if (!body || body.state === undefined || body.state === null) {
+    return "Missing required field: state";
+  }
+  const meta = provider && model ? getModelMeta(provider, model) : null;
+  const shape = customPayloadShape || meta?.payloadShape || (meta ? "questions" : null);
+  if (shape === "fields") {
+    if (!isPlainObject(body.fields)) return "Missing required field: fields";
+    return null;
+  }
+  if (shape === "questions") {
+    if (!isPlainObject(body.questions)) return "Missing required field: questions";
+    return null;
+  }
+  if (!isPlainObject(body.questions) && !isPlainObject(body.fields)) {
+    return "Missing required field: questions";
+  }
+  return null;
+}
 // opencode-zen.js does not exist in this fork: the zen executor was merged into
 // opencode.js, which owns generateSessionId. Point at the real module so this
 // handler is importable instead of throwing ERR_MODULE_NOT_FOUND.
@@ -29,7 +53,8 @@ export function buildSystemoneUrl(override, cfg) {
 /**
  * Core System One (Jev) handler — native decision payload pass-through.
  * URL/headers come from the registry's systemoneConfig; body and JSON response
- * are forwarded untouched (decision models have no chat translation layer).
+ * are forwarded untouched (decision models have no chat translation layer), except that
+ * Cloudflare's { result } envelope is unwrapped.
  *
  * @returns {Promise<{ success: boolean, response: Response, usage?: object, status?: number, error?: string }>}
  */
@@ -42,7 +67,7 @@ export async function handleSystemoneCore({
   onRequestSuccess,
   signal = null,
 }) {
-  const { provider, model } = modelInfo;
+  const { provider, model, upstreamModelId: customUpstreamModelId, payloadShape: customPayloadShape } = modelInfo;
   const cfg = PROVIDER_MEDIA[provider]?.systemoneConfig;
   let targetUrl = buildSystemoneUrl(credentials?.providerSpecificData?.baseUrl, cfg);
   if (!targetUrl) {
@@ -67,12 +92,9 @@ export async function handleSystemoneCore({
     targetUrl = targetUrl.replace(/\{model\}/g, model);
   }
 
-  // Validate input at the trust boundary; question-level shape is upstream's job.
-  if (body.state === undefined || body.state === null) {
-    return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Missing required field: state");
-  }
-  if (!body.questions || typeof body.questions !== "object" || Array.isArray(body.questions)) {
-    return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Missing required field: questions");
+  const payloadError = validateSystemonePayload(body, provider, model, customPayloadShape);
+  if (payloadError) {
+    return createErrorResult(HTTP_STATUS.BAD_REQUEST, payloadError);
   }
 
   // noAuth free lanes carry accessToken "public" from the credential stub.
@@ -90,8 +112,10 @@ export async function handleSystemoneCore({
     delete headers.Authorization;
     headers["x-api-key"] = token;
   }
-  // Cloudflare validates the body model as a short selector (e.g. "clef-flash"), not the full id.
-  const requestBody = { ...body, model: getModelUpstreamId(provider, model) || model };
+  const customSelector = typeof customUpstreamModelId === "string" && customUpstreamModelId.trim()
+    ? customUpstreamModelId.trim()
+    : null;
+  const requestBody = { ...body, model: customSelector || getModelUpstreamId(provider, model) || model };
 
   log?.debug?.("SYSTEMONE", `${provider.toUpperCase()} | ${model}`);
 
@@ -127,6 +151,12 @@ export async function handleSystemoneCore({
     responseBody = await providerResponse.json();
   } catch {
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, `Invalid JSON response from ${provider}`);
+  }
+
+  // Cloudflare's REST API wraps the answer as { result: {...}, success, errors, messages }.
+  // Callers speak System One, so hand them the inner result like any other provider's.
+  if (responseBody?.result?.answers && !responseBody.answers) {
+    responseBody = responseBody.result;
   }
 
   if (onRequestSuccess) await onRequestSuccess();

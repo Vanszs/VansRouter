@@ -3,6 +3,13 @@ import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { getExecutor } from "../executors/index.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getEmbeddingAdapter } from "./embeddingProviders/index.js";
+import { PROVIDER_ID_TO_ALIAS, getModelParams } from "../config/providerModels.js";
+import { resolveInputType } from "../config/embeddingParams.js";
+
+function resolveDeclaredInputType(provider, model, body) {
+  const alias = PROVIDER_ID_TO_ALIAS[provider] || provider;
+  return resolveInputType(getModelParams(alias, model), body?.input_type);
+}
 
 /**
  * Core embeddings handler — orchestrator only. Provider-specific URL/headers/body/normalize
@@ -38,15 +45,17 @@ export async function handleEmbeddingsCore({
   }
 
   const ctx = { input };
+  const inputType = resolveDeclaredInputType(provider, model, body);
   const url = adapter.buildUrl(model, credentials, ctx);
   const headers = adapter.buildHeaders(credentials, ctx);
   const requestBody = adapter.buildBody(model, {
     input,
     encoding_format: body.encoding_format || "float",
     dimensions: body.dimensions,
+    ...(inputType ? { input_type: inputType } : {}),
   });
 
-  log?.debug?.("EMBEDDINGS", `${provider.toUpperCase()} | ${model} | input_type=${Array.isArray(input) ? `array[${input.length}]` : "string"}`);
+  log?.debug?.("EMBEDDINGS", `${provider.toUpperCase()} | ${model} | input=${Array.isArray(input) ? `array[${input.length}]` : "string"}${inputType ? ` | input_type=${inputType}` : ""}`);
 
   let providerResponse;
   try {

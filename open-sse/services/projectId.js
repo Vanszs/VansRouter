@@ -7,7 +7,15 @@
  * This significantly reduces the risk of being flagged by Google's anti-abuse systems.
  */
 
-import { CLOUD_CODE_API, LOAD_CODE_ASSIST_HEADERS, ANTIGRAVITY_LOAD_CODE_ASSIST_HEADERS, LOAD_CODE_ASSIST_METADATA } from "../config/appConstants.js";
+import {
+    CLOUD_CODE_API,
+    LOAD_CODE_ASSIST_HEADERS,
+    ANTIGRAVITY_LOAD_CODE_ASSIST_HEADERS,
+    LOAD_CODE_ASSIST_METADATA,
+    ANTIGRAVITY_ONBOARD_ATTEMPTS,
+    ANTIGRAVITY_ONBOARD_POLL_MS,
+    ANTIGRAVITY_ONBOARD_TIMEOUT_MS,
+} from "../config/appConstants.js";
 
 // ─── Cache ────────────────────────────────────────────────────────────────────
 // connectionId -> { projectId: string, fetchedAt: number }
@@ -201,9 +209,11 @@ async function fetchProjectId(accessToken, signal, provider) {
 async function onboardUser(accessToken, tierID, externalSignal, endpoints, provider) {
     console.log(`[ProjectId] Onboarding user with tier: ${tierID}`);
 
-    const reqBody = { tierId: tierID, metadata: LOAD_CODE_ASSIST_METADATA };
+    const reqBody = { tier_id: tierID, metadata: LOAD_CODE_ASSIST_METADATA };
     const headers = provider === "antigravity" ? ANTIGRAVITY_LOAD_CODE_ASSIST_HEADERS : LOAD_CODE_ASSIST_HEADERS;
-    const MAX_ATTEMPTS = 3;
+    const MAX_ATTEMPTS = Number(process.env.ONBOARD_MAX_ATTEMPTS) || ANTIGRAVITY_ONBOARD_ATTEMPTS;
+    const BASE_RETRY_DELAY_MS = Number(process.env.ONBOARD_RETRY_DELAY_MS) || ANTIGRAVITY_ONBOARD_POLL_MS;
+    const ATTEMPT_TIMEOUT_MS = Number(process.env.ONBOARD_TIMEOUT_MS) || ANTIGRAVITY_ONBOARD_TIMEOUT_MS;
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         // Bail out immediately if the connection was removed
@@ -211,7 +221,7 @@ async function onboardUser(accessToken, tierID, externalSignal, endpoints, provi
 
         // Per-attempt timeout controller; forwards external abort as well
         const localCtrl = new AbortController();
-        const timeoutId = setTimeout(() => localCtrl.abort(), 5_000);
+        const timeoutId = setTimeout(() => localCtrl.abort(), ATTEMPT_TIMEOUT_MS);
         const forwardAbort = () => localCtrl.abort();
         externalSignal?.addEventListener("abort", forwardAbort);
 
@@ -250,6 +260,9 @@ async function onboardUser(accessToken, tierID, externalSignal, endpoints, provi
             if (error.name === "AbortError") {
                 console.warn(`[ProjectId] onboardUser attempt ${attempt} aborted (timeout or connection removed)`);
                 if (externalSignal?.aborted) return null;   // connection gone – stop retrying
+                if (attempt < MAX_ATTEMPTS) {
+                    await new Promise(resolve => setTimeout(resolve, BASE_RETRY_DELAY_MS));
+                }
                 continue;
             }
             if (attempt === MAX_ATTEMPTS) {

@@ -43,6 +43,7 @@ export default {
     { id: "moonshotai/Kimi-K3.1-Pro", name: "Kimi K3.1 Pro" },
     { id: "moonshotai/Kimi-K2.7-Code", name: "Kimi K2.7 Code" },
     { id: "moonshotai/Kimi-K2.7-Code-Highspeed", name: "Kimi K2.7 Code HighSpeed" },
+    { id: "zai-org/GLM-5.4", name: "GLM 5.4" },
     { id: "zai-org/GLM-5.2", name: "GLM 5.2" },
     { id: "zai-org/GLM-5.2-Fast", name: "GLM 5.2 Fast" },
     { id: "MiniMaxAI/MiniMax-M3", name: "MiniMax M3" },
