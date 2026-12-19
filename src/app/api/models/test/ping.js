@@ -1,5 +1,7 @@
 import { getApiKeys } from "@/lib/localDb";
+import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
 import { isKindAllowed, isComboAllowed, isProviderAllowed } from "@/sse/services/auth.js";
+import { isKeyExpired, keyLimitStatus } from "@/shared/utils/keyLimits.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
 import { getModelMeta } from "open-sse/config/providerModels.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
@@ -64,23 +66,34 @@ async function isKeyAllowedForTarget(key, model, kind) {
   return true;
 }
 
+async function isKeyUsable(key) {
+  if (isKeyExpired(key)) return false;
+  if (!key.limit) return true;
+  try {
+    return !keyLimitStatus(key, await getApiKeyPeriodUsage(key.key, key.limit.reset)).blocked;
+  } catch {
+    return true;
+  }
+}
+
 async function getInternalHeaders(model, kind) {
   let apiKey = null;
   try {
     const keys = await getApiKeys();
-    const activeKeys = keys.filter((k) => k.isActive !== false && k.key);
-    const unrestricted = activeKeys.find((k) =>
-      k.allowedProviders == null && k.allowedCombos == null && k.allowedKinds == null
-    );
-    apiKey = (unrestricted || activeKeys[0])?.key || null;
-    if (!unrestricted) {
-      for (const key of activeKeys) {
-        if (await isKeyAllowedForTarget(key, model, kind)) {
+    const activeKeys = keys.filter((k) => k.isActive !== false && k.key && !isKeyExpired(k));
+    const isUnrestricted = (k) => k.allowedProviders == null && k.allowedCombos == null && k.allowedKinds == null;
+    for (const key of activeKeys.filter(isUnrestricted)) {
+      if (await isKeyUsable(key)) { apiKey = key.key; break; }
+    }
+    if (!apiKey) {
+      for (const key of activeKeys.filter((k) => !isUnrestricted(k))) {
+        if ((await isKeyAllowedForTarget(key, model, kind)) && (await isKeyUsable(key))) {
           apiKey = key.key;
           break;
         }
       }
     }
+    if (!apiKey) apiKey = activeKeys[0]?.key || null;
   } catch {}
 
   const headers = { "Content-Type": "application/json" };

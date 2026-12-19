@@ -382,7 +382,7 @@ export function normalizeClaudePassthrough(body, model = "", provider = null) {
       const kept = [];
       for (const block of msg.content) {
         if (block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING) {
-          if (isKeepableClaudeSignature(block.signature, null, model)) {
+          if (isKeepableClaudeSignature(block.signature, provider, model)) {
             hasKeptThinking = true;
             kept.push(block);
           }
@@ -424,7 +424,7 @@ export function normalizeClaudePassthrough(body, model = "", provider = null) {
       if (!Array.isArray(msg.content)) return true;
       msg.content = msg.content.filter(block =>
         !(block?.type === CLAUDE_BLOCK.TEXT && !String(block.text ?? "").trim())
-        && !isBlankThinkingBlock(block));
+        && !(isBlankThinkingBlock(block) && !isKnownClaudeSignature({ signature: block.signature, provider, model })));
       return msg.content.length > 0;
     });
     body.messages = ensureTrailingUserTurn(body.messages, originalLastRole);
@@ -626,7 +626,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
           for (const block of msg.content) {
             const isThinking = block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING;
             if (isThinking) {
-              if (isBlankThinkingBlock(block)) continue;
+              if (isBlankThinkingBlock(block) && !isKnownClaudeSignature({ signature: block.signature, provider, model: body.model })) continue;
               if (isClaudeNative) {
                 if (isKeepableClaudeSignature(block.signature, provider, body.model)) {
                   hasKeptThinking = true;
