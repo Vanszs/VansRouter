@@ -12,6 +12,8 @@ import {
   isNousApiKeyAccepted,
 } from "open-sse/services/nous.js";
 import { probeBedrockCredentials } from "open-sse/executors/bedrock.js";
+import { probeDesearchApiKey } from "open-sse/services/desearch.js";
+import { createKimiApiKeyProbe, isKimiApiKeyAccepted } from "open-sse/services/kimi.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
 import { cleanCookie } from "open-sse/utils/cookie.js";
 import { validateMuseSparkConnection } from "open-sse/executors/muse-spark-web.js";
@@ -258,6 +260,10 @@ export async function POST(request) {
         return NextResponse.json(await probeBedrockCredentials({ apiKey, providerSpecificData }, fetch));
       }
 
+      if (provider === "desearch") {
+        return NextResponse.json(await probeDesearchApiKey(apiKey));
+      }
+
       // Generic probe for webSearch/webFetch providers (config-driven)
       const webResult = await probeWebProvider(provider, apiKey);
       if (webResult !== null) {
@@ -364,9 +370,17 @@ export async function POST(request) {
           if (!isValid) error = getNousApiKeyValidationError(res.status);
           break;
         }
+        case "kimi": {
+          const probe = createKimiApiKeyProbe(apiKey);
+          const res = await fetch(probe.url, {
+            ...probe.options,
+            signal: AbortSignal.timeout(8000),
+          });
+          isValid = isKimiApiKeyAccepted(res.status);
+          break;
+        }
         case "glm":
         case "glm-cn":
-        case "kimi":
         case "minimax":
         case "minimax-cn":
         case "alicode-intl":
@@ -473,9 +487,11 @@ export async function POST(request) {
         }
 
         case "opencode-go": {
+          // ponytail: session id derived from key hash so validate looks like a normal session; upgrade path = per-request session from executor
+          const sessionId = "validate-" + (await import("node:crypto")).createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
           const res = await fetch("https://opencode.ai/inference/go/openai/v1/chat/completions", {
             method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}`, "x-opencode-session": sessionId },
             body: JSON.stringify({
               model: getDefaultModel("opencode-go"),
               messages: [{ role: "user", content: "ping" }],

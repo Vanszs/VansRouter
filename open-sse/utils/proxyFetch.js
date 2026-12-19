@@ -176,7 +176,7 @@ function normalizeProxyUrl(proxyUrl) {
   }
 }
 
-function resolveConnectionProxyUrl(targetUrl, proxyOptions) {
+export function resolveConnectionProxyUrl(targetUrl, proxyOptions) {
   const enabled = proxyOptions?.enabled === true || proxyOptions?.connectionProxyEnabled === true;
   if (!enabled) return null;
 
@@ -189,10 +189,9 @@ function resolveConnectionProxyUrl(targetUrl, proxyOptions) {
   return normalizeProxyUrl(proxyUrlRaw);
 }
 
-// ISP DPI (VN → api.anthropic.com) RSTs Node's default TLS ClientHello curve
-// list; a single curve rewrites the fingerprint enough to pass. Empirically:
-// default agent = ECONNRESET 100%, X25519 = through 100%.
-const TLS_ECDH_CURVE = process.env.NINEROUTER_TLS_ECDH_CURVE || "X25519";
+// Node 22 / OpenSSL 3.6 sends the PQ-hybrid X25519MLKEM768 group by default,
+// which some ISP DPI resets; classical groups pass, with NIST fallbacks for older servers.
+const TLS_ECDH_CURVE = process.env.NINEROUTER_TLS_ECDH_CURVE || "X25519:P-256:P-384";
 
 // autoSelectFamilyAttemptTimeout = happy eyeballs (RFC 8305): race both address
 // families, fall over in 250ms — replaces the old global ipv4first flag, which fixed
@@ -259,12 +258,13 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
     return forceFreshSocket ? getFreshRetryDispatcher(insecure) : getDirectDispatcher(insecure);
   }
 
-  // A fresh-socket retry must create a new ProxyAgent: reusing the pooled key
-  // would hand back the same poisoned tunnel the retry is trying to escape.
-  const baseKey = `${normalized}::${insecure ? "insecure" : "secure"}`;
-  const key = forceFreshSocket
-    ? `${baseKey}::fresh-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    : baseKey;
+  // Same keep-alive cap as the direct agent: an idle CONNECT tunnel that the proxy or its
+  // upstream dropped without a TCP RST must not be reused. forceFreshSocket gets its own
+  // no-keep-alive dispatcher so a retry never lands on the poisoned pooled tunnel.
+  const { keepAliveTimeout, keepAliveMaxTimeout } = forceFreshSocket
+    ? { keepAliveTimeout: FRESH_RETRY_KEEPALIVE_TIMEOUT_MS, keepAliveMaxTimeout: FRESH_RETRY_KEEPALIVE_TIMEOUT_MS }
+    : resolveKeepAliveTimeouts();
+  const key = `${normalized}::${insecure ? "insecure" : "secure"}::${keepAliveTimeout}::${keepAliveMaxTimeout}`;
   if (!proxyDispatchers.has(key)) {
     // Evict oldest entry if max size reached
     if (proxyDispatchers.size >= MEMORY_CONFIG.proxyDispatchersMaxSize) {
@@ -278,6 +278,8 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
       uri: normalized,
       connect: EYEBALLS_CONNECT,
       requestTls: { ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}) },
+      keepAliveTimeout,
+      keepAliveMaxTimeout,
     });
     proxyDispatchers.set(key, dispatcher);
   }

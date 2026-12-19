@@ -174,6 +174,12 @@ import p165 from "./nace.js";
 // import p114 from "./devin-cli.js";
 // import p104 from "./windsurf.js";
 import p167 from "./sensenova-intl.js";
+import p168 from "./opendesign-go.js";
+import p169 from "./deeprelay.js";
+import p170 from "./qwencloud.js";
+import p171 from "./desearch.js";
+import p172 from "./google-ai-plan.js";
+import p173 from "./chatgpt.js";
 import nousProvider from "./nous.js";
 
 export default [
@@ -346,5 +352,11 @@ export default [
   p165,
   p166,
   p167,
+  p168,
+  p169,
+  p170,
+  p171,
+  p172,
+  p173,
   nousProvider
 ];

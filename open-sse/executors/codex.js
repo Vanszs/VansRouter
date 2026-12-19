@@ -18,6 +18,16 @@ import { stripCodexUnsupportedPatterns } from "../utils/codexToolSchema.js";
 // SSE error patterns inside 200-OK bodies. Some retry same account first; capacity rotates accounts.
 const CODEX_SSE_RETRY_PATTERNS = ["server_is_overloaded", "service_unavailable_error"];
 const CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS = ["selected model is at capacity", "model_at_capacity"];
+// Handshake events carry no generated output. Holding them keeps the downstream response
+// uncommitted so an overload rejection inside the 200 stream can fail over to another account.
+const CODEX_SSE_HANDSHAKE_EVENT_TYPES = new Set([
+  "response.created", "response.in_progress", "response.metadata", "codex.rate_limits", "codex.response.metadata",
+]);
+const CODEX_SSE_BOOTSTRAP_MAX_EVENTS = 16;
+// While a request waits in Codex's queue it sends `: keep-alive` comments and `keepalive` events.
+// Queue heartbeats only count against the time limit.
+const CODEX_SSE_HEARTBEAT_EVENT_TYPES = new Set(["keepalive"]);
+const CODEX_SSE_BOOTSTRAP_MAX_WAIT_MS = 4 * 60 * 1000;
 const CODEX_SSE_USER_OUTPUT_PATTERNS = [
   "event: response.output_text.delta",
   "event: response.function_call_arguments.delta",
@@ -25,6 +35,35 @@ const CODEX_SSE_USER_OUTPUT_PATTERNS = [
   '"type":"response.function_call_arguments.delta"',
 ];
 const CODEX_SSE_PEEK_BYTES = 256 * 1024;
+
+function codexOverloadPattern(errorBody) {
+  const lower = String(errorBody || "").toLowerCase();
+  return CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.find((p) => lower.includes(p))
+    || CODEX_SSE_RETRY_PATTERNS.find((p) => lower.includes(p))
+    || null;
+}
+
+function classifyCodexBootstrapFrame(frame) {
+  const lines = frame.split("\n");
+  const dataLines = lines.filter((line) => line.startsWith("data:"));
+  if (dataLines.length === 0) return { kind: "comment" };
+  let eventType = "";
+  for (const line of lines) {
+    if (line.startsWith("event:")) eventType = line.slice(6).trim();
+  }
+  const data = dataLines.map((line) => line.slice(5).trim()).join("\n");
+  if (!eventType && data.startsWith("{")) {
+    try { eventType = JSON.parse(data)?.type || ""; } catch { /* noop */ }
+  }
+  if (eventType === "error" || eventType === "response.failed") {
+    const matched = codexOverloadPattern(data);
+    if (matched) return { kind: "overload", matched, message: extractSseErrorMessage(frame, matched) };
+    return { kind: "terminal" };
+  }
+  if (CODEX_SSE_HEARTBEAT_EVENT_TYPES.has(eventType)) return { kind: "heartbeat" };
+  if (CODEX_SSE_HANDSHAKE_EVENT_TYPES.has(eventType)) return { kind: "handshake" };
+  return { kind: "output" };
+}
 function isCodexResponsesLiteModel(model) {
   const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
   return getProviderModels("cx").some((entry) => entry.id === baseId && entry.responsesLite === true);
@@ -80,8 +119,7 @@ function stripStoredItemReferences(body, preserveLitePrefix = false) {
 function normalizeCodexTools(body) {
   if (!Array.isArray(body.tools)) return;
   const validNames = new Set();
-  // Codex's schema validator has no Unicode property escapes; a `pattern`
-  // carrying `\p{...}` 400s the whole request on every account (#3922).
+  // Unsupported schema constraints cause a 400 on every Codex account (#3922, #6040).
   const patternStats = { removed: 0 };
   body.tools = body.tools.filter((tool) => {
     if (!tool || typeof tool !== "object" || Array.isArray(tool)) return false;
@@ -122,7 +160,7 @@ function normalizeCodexTools(body) {
     return true;
   });
   if (patternStats.removed > 0) {
-    dbg("CODEX", `stripped ${patternStats.removed} unsupported tool schema pattern(s)`);
+    dbg("CODEX", `stripped ${patternStats.removed} unsupported tool schema constraint(s)`);
   }
   // Drop tool_choice if it references an unknown function name
   if (body.tool_choice && typeof body.tool_choice === "object" && !Array.isArray(body.tool_choice)) {
@@ -295,12 +333,13 @@ export class CodexExecutor extends BaseExecutor {
     // Reuses 503 retry config — same semantic: upstream temporarily unavailable
     const retryConfig = { ...DEFAULT_RETRY_CONFIG, ...this.config.retry };
     const { attempts, delayMs } = resolveRetryEntry(retryConfig[503]);
+    const accountCount = args.credentials?.availableAccountCount;
+    const singleAccount = accountCount != null && Number(accountCount) <= 1;
     let attempt = 0;
     while (true) {
       const result = await super.execute(args);
       const peek = await this._peekSseTransientError(result.response);
       if (!peek.matched) {
-        // Replace body with re-assembled stream (prefix bytes already read + rest)
         if (peek.replacementBody) {
           result.response = new Response(peek.replacementBody, {
             status: result.response.status,
@@ -308,6 +347,11 @@ export class CodexExecutor extends BaseExecutor {
             headers: result.response.headers,
           });
         }
+        return result;
+      }
+      if (peek.startupOverload && !singleAccount) {
+        args.log?.warn?.("RETRY", `CODEX | SSE startup overload "${peek.message}" → account failover`);
+        result.response = codexSseErrorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, peek.message || CODEX_MODEL_CAPACITY_MESSAGE);
         return result;
       }
       if (peek.accountFallback) {
@@ -331,25 +375,75 @@ export class CodexExecutor extends BaseExecutor {
   // Returns { matched: string|null, message: string|null, accountFallback: boolean, replacementBody: ReadableStream|null }.
   // Caller must use replacementBody when no error matched (original body has been read).
   async _peekSseTransientError(response) {
-    if (!response || !response.ok || !response.body) return { matched: null, message: null, accountFallback: false, replacementBody: null };
+    if (!response || !response.ok || !response.body) return { matched: null, message: null, accountFallback: false, startupOverload: false, replacementBody: null };
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     const chunks = [];
+    const contentType = response.headers?.get?.("content-type") || "";
+    const isSse = !contentType || contentType.includes("text/event-stream");
+    const bootstrapState = { pending: "" };
     let text = "";
+    let bufferedHandshakes = 0;
+    const holdStartedAt = Date.now();
     let matched = null;
+    let message = null;
     let accountFallback = false;
+    let startupOverload = false;
     try {
-      while (text.length < CODEX_SSE_PEEK_BYTES) {
+      let release = false;
+      while (!release && (isSse || text.length < CODEX_SSE_PEEK_BYTES)) {
         const { done, value } = await reader.read();
         if (done) break;
         chunks.push(value);
-        text += decoder.decode(value, { stream: true });
-        const lowerText = text.toLowerCase();
-        const accountHit = CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.find(p => lowerText.includes(p));
-        if (accountHit) { matched = accountHit; accountFallback = true; break; }
-        const retryHit = CODEX_SSE_RETRY_PATTERNS.find(p => lowerText.includes(p));
-        if (retryHit) { matched = retryHit; break; }
-        if (CODEX_SSE_USER_OUTPUT_PATTERNS.some(p => lowerText.includes(p))) break;
+        const chunkText = decoder.decode(value, { stream: true });
+        text += chunkText;
+        if (isSse) {
+          bootstrapState.pending += chunkText.replace(/\r\n/g, "\n");
+          let sep;
+          while ((sep = bootstrapState.pending.indexOf("\n\n")) !== -1) {
+            const frame = bootstrapState.pending.slice(0, sep);
+            bootstrapState.pending = bootstrapState.pending.slice(sep + 2);
+            const classified = classifyCodexBootstrapFrame(frame);
+            if (classified.kind === "overload") {
+              matched = classified.matched;
+              message = classified.message;
+              accountFallback = CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.includes(matched);
+              startupOverload = !accountFallback;
+              release = true;
+              break;
+            }
+            if (classified.kind === "terminal" || classified.kind === "output") {
+              release = true;
+              break;
+            }
+            if (classified.kind === "comment" || classified.kind === "heartbeat" || classified.kind === "handshake") {
+              if (classified.kind === "handshake" && ++bufferedHandshakes > CODEX_SSE_BOOTSTRAP_MAX_EVENTS) {
+                release = true;
+                break;
+              }
+              if (Date.now() - holdStartedAt > CODEX_SSE_BOOTSTRAP_MAX_WAIT_MS) {
+                release = true;
+                break;
+              }
+            }
+          }
+        } else {
+          const lowerText = text.toLowerCase();
+          const accountHit = CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.find(p => lowerText.includes(p));
+          if (accountHit) { matched = accountHit; accountFallback = true; break; }
+          const retryHit = CODEX_SSE_RETRY_PATTERNS.find(p => lowerText.includes(p));
+          if (retryHit) { matched = retryHit; break; }
+          if (CODEX_SSE_USER_OUTPUT_PATTERNS.some(p => lowerText.includes(p))) break;
+        }
+      }
+      if (!matched && isSse && bootstrapState.pending.trim()) {
+        const classified = classifyCodexBootstrapFrame(bootstrapState.pending);
+        if (classified.kind === "overload") {
+          matched = classified.matched;
+          message = classified.message;
+          accountFallback = CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.includes(matched);
+          startupOverload = !accountFallback;
+        }
       }
     } catch (e) {
       dbg("CODEX", `peek read error: ${e.message}`);
@@ -358,7 +452,7 @@ export class CodexExecutor extends BaseExecutor {
     if (matched) {
       try { await reader.cancel(); } catch { /* noop */ }
       try { reader.releaseLock(); } catch { /* noop */ }
-      return { matched, message: extractSseErrorMessage(text, matched), accountFallback, replacementBody: null };
+      return { matched, message: message || extractSseErrorMessage(text, matched), accountFallback, startupOverload, replacementBody: null };
     }
 
     reader.releaseLock();

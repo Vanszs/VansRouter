@@ -1,7 +1,7 @@
 import { readBoundedJson } from "../utils/boundedBody.js";
 import {
   extractApiKey, isValidApiKey,
-  getProviderCredentials, markAccountUnavailable,
+  getProviderCredentials, markAccountUnavailable, clearAccountError,
   isProviderAllowed, isComboAllowed, isKindAllowed,
   isTrustedInternalRequest,
 } from "../services/auth.js";
@@ -121,7 +121,10 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
       if (excludeConnectionIds.size === 0) {
         if (provider === "ollama-local") {
           const result = await handleTtsCore({ provider, model, input: body.input, credentials: null, responseFormat, language, style });
-          if (result.success) return result.response;
+          if (result.success) {
+      await clearAccountError(credentials.connectionId, credentials, model);
+      return result.response;
+    }
           return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "TTS failed");
         }
         return errorResponse(HTTP_STATUS.BAD_REQUEST, `No credentials for provider: ${provider}`);
@@ -131,9 +134,12 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
 
     log.info("AUTH", `\x1b[32mUsing ${provider} account: ${credentials.connectionName}\x1b[0m`);
 
-    const result = await handleTtsCore({ provider, model, input: body.input, credentials, responseFormat, language, style });
+    const result = await handleTtsCore({ provider, model, input: body.input, credentials, responseFormat, language, style, options: body });
 
-    if (result.success) return result.response;
+    if (result.success) {
+      await clearAccountError(credentials.connectionId, credentials, model);
+      return result.response;
+    }
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
     if (shouldFallback) {

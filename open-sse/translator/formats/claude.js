@@ -5,6 +5,7 @@ import { adjustMaxTokens } from "./maxTokens.js";
 import { applyCloaking } from "../../utils/claudeCloaking.js";
 import { resolveSessionId } from "../../utils/sessionManager.js";
 import { isValidClaudeSignature } from "../../utils/claudeSignature.js";
+import { restoreClaudeThinking, isKnownClaudeSignature } from "../../services/claudeThinkingStore.js";
 import { PROVIDERS } from "../../providers/index.js";
 import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 import { isDeepSeekModel } from "../../providers/models/helpers.js";
@@ -236,6 +237,39 @@ function isAnthropicServing(provider) {
   return provider === "claude" || provider?.startsWith?.("anthropic-compatible");
 }
 
+const warnedSignaturePrefixes = new Set();
+const SIGNATURE_WARN_PREFIX_LEN = 4;
+const MAX_WARNED_SIGNATURE_PREFIXES = 100;
+
+function isKeepableClaudeSignature(signature, provider, model) {
+  if (isKnownClaudeSignature({ signature, provider, model })) return true;
+  if (isValidClaudeSignature(signature)) return true;
+  const prefix = typeof signature === "string" ? signature.trim().slice(0, SIGNATURE_WARN_PREFIX_LEN) : "";
+  if (prefix && !warnedSignaturePrefixes.has(prefix) && warnedSignaturePrefixes.size < MAX_WARNED_SIGNATURE_PREFIXES) {
+    warnedSignaturePrefixes.add(prefix);
+    console.warn(`[THINKING] ${provider}/${model}: dropped thinking with unrecognized signature (prefix "${prefix}")`);
+  }
+  return false;
+}
+
+function restoreSignedThinking(msg, body, provider, connectionId) {
+  const type = body.thinking?.type;
+  if (type !== "enabled" && type !== "adaptive") return false;
+  const toolUseIds = msg.content.filter((b) => b.type === CLAUDE_BLOCK.TOOL_USE).map((b) => b.id);
+  const segments = restoreClaudeThinking({ toolUseIds, provider, model: body.model, connectionId });
+  if (!segments) return false;
+  let restored = false;
+  let cursor = 0;
+  for (const { toolUseId, blocks } of segments) {
+    const owner = msg.content.findIndex((b, i) => i >= cursor && b.type === CLAUDE_BLOCK.TOOL_USE && b.id === toolUseId);
+    if (owner < 0) continue;
+    msg.content.splice(cursor, 0, ...blocks);
+    cursor = owner + blocks.length + 1;
+    restored = restored || blocks.length > 0;
+  }
+  return restored;
+}
+
 function handlesThinkingBlocks(provider) {
   return isAnthropicServing(provider) || provider === "deepseek";
 }
@@ -325,7 +359,7 @@ export function normalizeClaudePassthrough(body, model = "") {
       const kept = [];
       for (const block of msg.content) {
         if (block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING) {
-          if (isValidClaudeSignature(block.signature)) {
+          if (isKeepableClaudeSignature(block.signature, null, model)) {
             hasKeptThinking = true;
             kept.push(block);
           }
@@ -426,7 +460,8 @@ function markFinalToolResults(body) {
 // - Apply cloaking (billing header + fake user ID) for OAuth tokens
 export function prepareClaudeRequest(body, provider = null, apiKey = null, connectionId = null, rawHeaders = null, sessionId = null) {
   // quirk: MiniMax's Claude-compatible endpoint rejects Anthropic's output_config (400 invalid params)
-  if (PROVIDERS[provider]?.quirks?.dropOutputConfig) {
+  // Older MiniMax models reject output_config, while M4 accepts output_config.effort.
+  if (PROVIDERS[provider]?.quirks?.dropOutputConfig && body.model !== "MiniMax-M4") {
     delete body.output_config;
   }
 
@@ -570,7 +605,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
             if (isThinking) {
               if (isBlankThinkingBlock(block)) continue;
               if (isClaudeNative) {
-                if (isValidClaudeSignature(block.signature)) {
+                if (isKeepableClaudeSignature(block.signature, provider, body.model)) {
                   hasKeptThinking = true;
                   kept.push(block);
                 }
@@ -588,6 +623,10 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
             kept.push(block);
           }
           msg.content = kept;
+
+          if (isClaudeNative && !hasKeptThinking && hasToolUse && restoreSignedThinking(msg, body, provider, connectionId)) {
+            hasKeptThinking = true;
+          }
 
           // Add thinking block if thinking enabled + has tool_use but no thinking
           if (thinkingEnabled && !hasKeptThinking && hasToolUse) {

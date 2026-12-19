@@ -87,6 +87,13 @@ export const ERROR_RULES = [
   { text: "no credentials",           cooldownMs: COOLDOWN.long },
   { text: "request not allowed",      cooldownMs: COOLDOWN.short },
   { text: "improperly formed request", cooldownMs: COOLDOWN.long },
+  // Groq reports a per-minute token quota (TPM) as HTTP 413 with its own
+  // `rate_limit_exceeded` code in the body (#5981).
+  { text: "rate_limit_exceeded",      backoff: true },
+  { text: "tokens per minute",        backoff: true },
+  { text: "requests per minute",      backoff: true },
+  // Canonical Gemini/OpenAI quota wording (#5982).
+  { text: "exceeded your current quota", backoff: true },
   // Must sit above the generic 403 status rule below. Antigravity/Gemini
   // Code Assist answer 403 with reason VALIDATION_REQUIRED and a
   // validation_url for the account owner to visit; quota still reads healthy,

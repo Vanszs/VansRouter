@@ -17,6 +17,9 @@ export async function register() {
     const { installCatalogSource } = await import("open-sse/providers/catalogOverride.js");
     installCatalogSource();
 
+    const { installCustomCapsSource } = await import("open-sse/providers/customCapsOverride.js");
+    await installCustomCapsSource();
+
     const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync");
     startModelCatalogSync();
   }

@@ -76,7 +76,7 @@ describe("OpenCode Go model catalog", () => {
       "qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-plus", "qwen3.5-plus",
       "hy4-preview", "hy3", "hy3-preview", "omen-alpha",
       "grok-4.7", "grok-4.6", "grok-4.5", "gpt-5.6-luna", "gpt-6-luna",
-      "muse-spark-1.2-contributor", "muse-spark-1.3-contributor",
+      "muse-spark-1.2-contributor", "muse-spark-1.3-contributor", "jev-1.14",
     ]);
   });
 });

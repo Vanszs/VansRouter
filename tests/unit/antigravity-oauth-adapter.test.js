@@ -5,9 +5,10 @@ import { getProvider } from "../../src/lib/oauth/providers.js";
 
 const originalFetch = globalThis.fetch;
 
-function response(data, ok = true) {
+function response(data, ok = true, status = ok ? 200 : 400) {
   return {
     ok,
+    status,
     json: async () => data,
     text: async () => (typeof data === "string" ? data : JSON.stringify(data)),
   };
@@ -55,28 +56,29 @@ describe("Antigravity OAuth adapter", () => {
   it("tolerates user-info and loadCodeAssist failures", async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(response({}, false))
-      .mockRejectedValueOnce(new Error("loadCodeAssist unavailable"));
+      .mockRejectedValueOnce(new Error("loadCodeAssist unavailable"))
+      .mockResolvedValueOnce(response({}, false));
 
     await expect(antigravity.postExchange({ access_token: "access" }))
       .resolves.toEqual({ userInfo: {}, projectId: "" });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
   });
 
-  it("extracts project ID and default tier, then onboards without blocking", async () => {
+  it("extracts default tier and provisions project ID via onboardUser when loadCodeAssist is empty", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response({ email: "user@example.com" }))
       .mockResolvedValueOnce(response({
-        cloudaicompanionProject: { id: "project-id" },
+        cloudaicompanionProject: "",
         allowedTiers: [{ id: " tier-default ", isDefault: true }],
       }))
-      .mockResolvedValueOnce(response({ done: true }));
+      .mockResolvedValueOnce(response({ done: true, response: { cloudaicompanionProject: "project-id" } }));
     globalThis.fetch = fetchMock;
 
     await expect(antigravity.postExchange({ access_token: "access" }))
       .resolves.toEqual({ userInfo: { email: "user@example.com" }, projectId: "project-id" });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[2][0]).toBe(antigravity.config.onboardUserEndpoint);
-    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({ tierId: "tier-default" });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({ tier_id: "tier-default" });
     for (const call of fetchMock.mock.calls.slice(1)) {
       expect(call[1].headers).toMatchObject({
         Authorization: "Bearer access",

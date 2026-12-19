@@ -11,13 +11,20 @@ import {
   decodeMcpArgs,
 } from "../utils/cursorProtobuf.js";
 import { buildCursorHeaders } from "../utils/cursorChecksum.js";
+import {
+  cursorSessionNeedsRefresh,
+  isEncryptedCursorSecret,
+  refreshCursorSession,
+} from "../utils/cursorSession.js";
 import { resolveAutoModelSelection, resolveCursorModels } from "../services/cursorModels.js";
 import { estimateUsage } from "../utils/usageTracking.js";
 import { SSE_DONE, SSE_HEADERS } from "../utils/sseConstants.js";
 import { chatChunkSse, sseChunk } from "../utils/sse.js";
 import { FORMATS } from "../translator/formats.js";
 import { ROLE, OPENAI_BLOCK } from "../translator/schema/index.js";
-import { proxyAwareFetch } from "../utils/proxyFetch.js";
+import { proxyAwareFetch, resolveConnectionProxyUrl } from "../utils/proxyFetch.js";
+import http from "http";
+import tls from "tls";
 import zlib from "zlib";
 import crypto from "crypto";
 
@@ -403,6 +410,106 @@ function createErrorResponse(jsonError) {
   });
 }
 
+function strictAgentProxyUrl(proxyOptions, targetUrl) {
+  if (proxyOptions?.strictProxy !== true) return null;
+  if (proxyOptions?.vercelRelayUrl) return null;
+  const intended = Boolean(
+    proxyOptions?.proxyPoolId
+    || proxyOptions?.enabled === true
+    || proxyOptions?.connectionProxyEnabled === true
+    || (proxyOptions?.url || proxyOptions?.connectionProxyUrl || "").trim().length > 0,
+  );
+  if (!intended) return null;
+  return resolveConnectionProxyUrl(targetUrl, { ...proxyOptions, enabled: true });
+}
+
+function proxyBasicAuthorization(proxyUrl) {
+  const parsed = new URL(proxyUrl);
+  if (!parsed.username && !parsed.password) return null;
+  const user = decodeURIComponent(parsed.username);
+  const pass = decodeURIComponent(parsed.password);
+  return `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}`;
+}
+
+function connectTlsThroughHttpProxy(targetHost, proxyUrl, signal, tlsOptions = null) {
+  const proxy = new URL(proxyUrl);
+  if (proxy.protocol !== "http:") {
+    return Promise.reject(new Error("Cursor AgentService proxy must be an HTTP proxy"));
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Request aborted"));
+      return;
+    }
+    const headers = { Host: `${targetHost}:443` };
+    const authorization = proxyBasicAuthorization(proxyUrl);
+    if (authorization) headers["Proxy-Authorization"] = authorization;
+    const req = http.request({
+      host: proxy.hostname,
+      port: proxy.port || 80,
+      method: "CONNECT",
+      path: `${targetHost}:443`,
+      headers,
+    });
+    let settled = false;
+    const finish = (error, socket) => {
+      if (settled) {
+        socket?.destroy();
+        return;
+      }
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      if (error) reject(error);
+      else resolve(socket);
+    };
+    const fail = (error) => {
+      req.destroy();
+      finish(error);
+    };
+    const onAbort = () => fail(new Error("Request aborted"));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    req.setTimeout(15_000, () => fail(new Error("proxy CONNECT timed out")));
+    req.once("error", fail);
+    req.once("connect", (res, socket, head) => {
+      req.setTimeout(0);
+      req.off("error", fail);
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        fail(new Error(`proxy CONNECT failed: ${res.statusCode}`));
+        return;
+      }
+      if (head?.length) socket.unshift(head);
+      const tlsSocket = tls.connect({
+        socket,
+        servername: targetHost,
+        ALPNProtocols: ["h2"],
+        ...(tlsOptions?.ca ? { ca: tlsOptions.ca } : {}),
+      });
+      const handshakeTimer = setTimeout(() => {
+        tlsSocket.destroy();
+        fail(new Error("proxy TLS handshake timed out"));
+      }, 15_000);
+      const onTlsError = (error) => {
+        clearTimeout(handshakeTimer);
+        tlsSocket.destroy();
+        fail(error);
+      };
+      tlsSocket.once("error", onTlsError);
+      tlsSocket.once("secureConnect", () => {
+        clearTimeout(handshakeTimer);
+        tlsSocket.off("error", onTlsError);
+        if (tlsSocket.alpnProtocol !== "h2") {
+          tlsSocket.destroy();
+          fail(new Error("proxy tunnel did not negotiate HTTP/2"));
+          return;
+        }
+        finish(null, tlsSocket);
+      });
+    });
+    req.end();
+  });
+}
+
 export class CursorExecutor extends BaseExecutor {
   constructor() {
     super("cursor", PROVIDERS.cursor);
@@ -519,13 +626,18 @@ export class CursorExecutor extends BaseExecutor {
    * AgentService (agent.api5.cursor.sh) is HTTP/2-only. Node's fetch/undici speaks
    * HTTP/1.1 and fails with HTTPParserError on the h2 preface — use http2 duplex.
    */
-  openAgentHttp2Stream(url, headers, signal) {
+  async openAgentHttp2Stream(url, headers, signal, proxyUrl = null, tlsOptions = null) {
     if (!http2) {
       throw new Error("HTTP/2 is required for Cursor AgentService (endpoint is h2-only)");
     }
 
     const urlObj = new URL(url);
-    const client = http2.connect(`https://${urlObj.host}`);
+    const tlsSocket = proxyUrl
+      ? await connectTlsThroughHttpProxy(urlObj.hostname, proxyUrl, signal, tlsOptions)
+      : null;
+    const client = tlsSocket
+      ? http2.connect(`https://${urlObj.host}`, { createConnection: () => tlsSocket })
+      : http2.connect(`https://${urlObj.host}`);
     const chunkQueue = [];
     let waiting = null;
     let ended = false;
@@ -616,17 +728,18 @@ export class CursorExecutor extends BaseExecutor {
   async executeAgent({ model, body, stream, credentials, signal, log, proxyOptions = null }) {
     const agentEndpoint = PROVIDER_OAUTH.cursor?.agentEndpoint;
     if (!agentEndpoint) throw new Error("Cursor AgentService endpoint is not configured");
+    const url = `${agentEndpoint}${AGENT_RUN_PATH}`;
     const proxyIntended = Boolean(
       proxyOptions?.proxyPoolId
       || proxyOptions?.enabled === true
       || proxyOptions?.connectionProxyEnabled === true
       || (proxyOptions?.url || proxyOptions?.connectionProxyUrl || "").trim().length > 0,
     );
-    if (proxyOptions?.strictProxy === true && proxyIntended && !proxyOptions.vercelRelayUrl) {
+    const tunneledProxyUrl = strictAgentProxyUrl(proxyOptions, url);
+    if (proxyOptions?.strictProxy === true && proxyIntended && !proxyOptions.vercelRelayUrl && !tunneledProxyUrl) {
       throw new Error("Cursor AgentService HTTP/2 transport cannot honor the configured strict proxy");
     }
 
-    const url = `${agentEndpoint}${AGENT_RUN_PATH}`;
     const headers = this.buildHeaders(credentials);
     const requestController = new AbortController();
     if (signal?.addEventListener) {
@@ -645,13 +758,13 @@ export class CursorExecutor extends BaseExecutor {
         log?.info?.("CURSOR", `auto model resolved: ${model} → ${autoModel.modelId}`);
       }
     }
-    const openSession = (messages) => {
-      const next = this.openAgentHttp2Stream(url, headers, requestController.signal);
+    const openSession = async (messages) => {
+      const next = await this.openAgentHttp2Stream(url, headers, requestController.signal, tunneledProxyUrl);
       next.write(buildAgentRunFrame(messages, upstreamModel, tools, reasoningEffortOf(body)));
       return next;
     };
     try {
-      session = openSession(originalMessages);
+      session = await openSession(originalMessages);
     } catch (error) {
       throw new Error(`Cursor AgentService request failed: ${error.message}`);
     }
@@ -869,7 +982,7 @@ export class CursorExecutor extends BaseExecutor {
       if (!turnError) return;
       log?.info?.("CURSOR", `empty turn on ${originalMessages.length}-message session; retrying with latest turn`);
       try {
-        session = openSession(tailOnlyCursorMessages(originalMessages));
+        session = await openSession(tailOnlyCursorMessages(originalMessages));
         const retryHeaders = await session.responseHeaders;
         if (Number(retryHeaders[":status"] || 0) !== 200) {
           onEvent(turnError);
@@ -1030,7 +1143,28 @@ export class CursorExecutor extends BaseExecutor {
     };
   }
 
+  sessionFailure(body, message, status) {
+    return {
+      response: new Response(JSON.stringify({
+        error: { message, type: status === HTTP_STATUS.UNAUTHORIZED ? "auth_error" : "invalid_request_error", code: "" },
+      }), { status, headers: { "Content-Type": "application/json" } }),
+      url: `${PROVIDER_OAUTH.cursor?.agentEndpoint || ""}${AGENT_RUN_PATH}`,
+      headers: {},
+      transformedBody: body,
+    };
+  }
+
   async execute({ model, body, stream, credentials, signal, log, proxyOptions = null }) {
+    if (isEncryptedCursorSecret(credentials?.accessToken)) {
+      return this.sessionFailure(
+        body,
+        "Cursor access token is still encrypted at rest (cursor-safe-storage). Import the decrypted session.",
+        HTTP_STATUS.BAD_REQUEST,
+      );
+    }
+    if (cursorSessionNeedsRefresh(credentials)) {
+      return this.sessionFailure(body, "Cursor session expired", HTTP_STATUS.UNAUTHORIZED);
+    }
     if (isAgentCapableRequest(body)) {
       try {
         return await this.executeAgent({ model, body, stream, credentials, signal, log, proxyOptions });
@@ -1472,8 +1606,27 @@ export class CursorExecutor extends BaseExecutor {
     });
   }
 
-  async refreshCredentials() {
-    return null;
+  async refreshCredentials(credentials, log) {
+    const psd = credentials?.providerSpecificData || {};
+    const refreshed = await refreshCursorSession({
+      refreshToken: credentials?.refreshToken,
+      dpopJwk: psd.dpopJwk,
+      proxyOptions: psd.connectionProxyUrl ? {
+        connectionProxyEnabled: psd.connectionProxyEnabled !== false,
+        connectionProxyUrl: psd.connectionProxyUrl,
+        connectionNoProxy: psd.connectionNoProxy,
+        strictProxy: psd.strictProxy === true,
+      } : null,
+    });
+    if (!refreshed?.accessToken) {
+      if (refreshed?.error) log?.warn?.("CURSOR", `session refresh failed: ${refreshed.error}`);
+      return null;
+    }
+    return {
+      accessToken: refreshed.accessToken,
+      refreshToken: refreshed.refreshToken,
+      expiresIn: refreshed.expiresIn,
+    };
   }
 }
 
