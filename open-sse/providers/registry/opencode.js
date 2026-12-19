@@ -1,6 +1,6 @@
+// Chat LLM IDs only; jev-1.13-free is kind: "systemone" and lives in models[].
 export const OPENCODE_FREE_MODEL_IDS = new Set([
   "beam-free",
-  "jev-1.13-free",
   "mimo-v2.6-flash-free",
   "nemotron-3.5-super-vl-free",
   "deepseek-v4.1-flash-free",

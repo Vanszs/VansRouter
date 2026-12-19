@@ -259,10 +259,17 @@ describe("P0 #3 & P1 invariants", () => {
     expect(src).toContain("clearAccountError(credentials.connectionId, credentials, searchLockKey)");
   });
 
-  it("P1: OPENCODE_FREE_MODEL_IDS includes jev-1.13-free and filters.js drops stale nvidia embed model", async () => {
-    const { OPENCODE_FREE_MODEL_IDS } = await import("../../open-sse/providers/registry/opencode.js");
+  it("P1: OPENCODE_FREE_MODEL_IDS is shared LLM-only source of truth excluding jev-1.13-free and filters.js drops stale nvidia embed model", async () => {
+    const opencodeMod = await import("../../open-sse/providers/registry/opencode.js");
+    const { OPENCODE_FREE_MODEL_IDS } = opencodeMod;
     const { FILTERS } = await import("../../src/app/api/providers/suggested-models/filters.js");
-    expect(OPENCODE_FREE_MODEL_IDS.has("jev-1.13-free")).toBe(true);
+    expect(OPENCODE_FREE_MODEL_IDS.size).toBe(7);
+    expect(OPENCODE_FREE_MODEL_IDS.has("jev-1.13-free")).toBe(false);
+    expect(opencodeMod.default.serviceKinds).toEqual(["llm", "systemone"]);
+    expect(opencodeMod.default.systemoneConfig?.baseUrl).toBe("https://opencode.ai/zen/v1/systemone");
+    expect(opencodeMod.default.models.find((m) => m.id === "jev-1.13-free")?.kind).toBe("systemone");
+    expect(read("src/sse/services/allowedModels.js")).toContain("OPENCODE_FREE_MODEL_IDS");
+    expect(read("src/app/api/providers/suggested-models/filters.js")).toContain("OPENCODE_FREE_MODEL_IDS");
     expect(FILTERS["nvidia-free"]([{ id: "nvidia/nv-embedqa-e5-v5" }])).toEqual([]);
   });
 
