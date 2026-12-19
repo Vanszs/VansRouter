@@ -18,7 +18,8 @@ import * as log from "../utils/logger.js";
 // Re-export the internal-trust gate so handlers can import it alongside the
 // other ACL helpers. Implementation lives in internalTrust.js (dependency-light
 // + independently unit-tested for exploit resistance).
-export { isTrustedInternalRequest } from "./internalTrust.js";
+import { isTrustedInternalRequest } from "./internalTrust.js";
+export { isTrustedInternalRequest };
 // The free OpenCode lane is egress-scoped: when every pool is benched, return
 // a wait response instead of falling back to direct. Account-based lanes
 // (opencode-go/zen) keep their normal account fallback.
@@ -549,10 +550,60 @@ export async function releaseRateLimitFromUsage(connectionId, usage, readStarted
   return true;
 }
 
-function keyLimitResponse(status, type, code, message, retryAfterSec = null) {
-  const headers = { "Content-Type": "application/json", "x-should-retry": "false" };
+function keyLimitResponse(status, type, code, message, retryAfterSec = null, extraHeaders = null) {
+  const headers = { ...extraHeaders, "Content-Type": "application/json", "x-should-retry": "false" };
   if (retryAfterSec !== null) headers["Retry-After"] = String(retryAfterSec);
   return new Response(JSON.stringify({ error: { message, type, code } }), { status, headers });
+}
+
+function attachHeaders(response, extraHeaders) {
+  if (!extraHeaders || !response) return response;
+  const headers = new Headers(response.headers);
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    if (!headers.has(k)) headers.set(k, v);
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/**
+ * Enforce API key authentication, key expiry/quota limits, and optional kind ACL.
+ * Returns `{ apiKey, apiKeyInfo, settings, trustedInternal }` or `{ error: Response }`.
+ */
+export async function authorizeModalityRequest(request, {
+  kind = null,
+  kindLabel = null,
+  allowInternal = true,
+  settings = null,
+  apiKey = undefined,
+  corsHeaders = null,
+  validateKey = isValidApiKey,
+} = {}) {
+  const resolvedSettings = settings || await getSettings();
+  const resolvedApiKey = apiKey === undefined ? extractApiKey(request) : apiKey;
+  let apiKeyInfo = null;
+
+  const trustedInternal = allowInternal ? await isTrustedInternalRequest(request) : false;
+  if (!trustedInternal && resolvedSettings.requireApiKey) {
+    if (!resolvedApiKey) {
+      log.warn("AUTH", "Missing API key (requireApiKey=true)");
+      return { error: keyLimitResponse(HTTP_STATUS.UNAUTHORIZED, "authentication_error", "missing_api_key", "Missing API key", null, corsHeaders) };
+    }
+    apiKeyInfo = await validateKey(resolvedApiKey);
+    if (!apiKeyInfo) {
+      log.warn("AUTH", "Invalid API key (requireApiKey=true)");
+      return { error: keyLimitResponse(HTTP_STATUS.UNAUTHORIZED, "authentication_error", "invalid_api_key", "Invalid API key", null, corsHeaders) };
+    }
+    const limitDenied = await checkKeyLimits(apiKeyInfo);
+    if (limitDenied) return { error: attachHeaders(limitDenied, corsHeaders) };
+  }
+
+  if (kind && !isKindAllowed(apiKeyInfo, kind)) {
+    const label = kindLabel || `${kind} requests`;
+    log.warn("AUTH", `${label} not allowed for API key`);
+    return { error: keyLimitResponse(HTTP_STATUS.FORBIDDEN, "permission_error", "kind_not_allowed", `${label} are not allowed for this API key`, null, corsHeaders) };
+  }
+
+  return { apiKey: resolvedApiKey, apiKeyInfo, settings: resolvedSettings, trustedInternal };
 }
 
 /** Return a 401/429 Response when an API key is expired or over its limit, else null. */

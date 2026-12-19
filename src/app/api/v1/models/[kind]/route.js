@@ -1,5 +1,5 @@
 import { buildModelsList } from "@/sse/services/allowedModels.js";
-import { isValidApiKey, extractApiKey, isProviderAllowed, isComboAllowed, isKindAllowed } from "@/sse/services/auth.js";
+import { authorizeModalityRequest, isProviderAllowed, isComboAllowed, isKindAllowed } from "@/sse/services/auth.js";
 import { stripComboPrefix } from "open-sse/services/combo.js";
 
 import { getSettings } from "@/lib/localDb";
@@ -42,24 +42,13 @@ export async function GET(request, { params }) {
     }
 
     const settings = await getSettings();
-    let apiKeyInfo = null;
-
-    if (settings.requireApiKey) {
-      const apiKey = extractApiKey(request);
-      if (!apiKey) {
-        return Response.json(
-          { error: { message: "Missing API key", type: "authentication_error" } },
-          { status: 401, headers: { "Access-Control-Allow-Origin": "*" } }
-        );
-      }
-      apiKeyInfo = await isValidApiKey(apiKey);
-      if (!apiKeyInfo) {
-        return Response.json(
-          { error: { message: "Invalid API key", type: "authentication_error" } },
-          { status: 401, headers: { "Access-Control-Allow-Origin": "*" } }
-        );
-      }
-    }
+    const auth = await authorizeModalityRequest(request, {
+      allowInternal: true,
+      settings,
+      corsHeaders: { "Access-Control-Allow-Origin": "*" },
+    });
+    if (auth.error) return auth.error;
+    const { apiKeyInfo } = auth;
 
     if (apiKeyInfo && !kindFilter.some(k => isKindAllowed(apiKeyInfo, k))) {
       return Response.json({ object: "list", data: [] }, { headers: { "Access-Control-Allow-Origin": "*" } });

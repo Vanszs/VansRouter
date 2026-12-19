@@ -1,14 +1,11 @@
 import { readBoundedJson } from "../utils/boundedBody.js";
 import {
+  authorizeModalityRequest,
   getProviderCredentials,
   markAccountUnavailable,
   clearAccountError,
-  extractApiKey,
-  isValidApiKey,
   isProviderAllowed,
   isComboAllowed,
-  isKindAllowed,
-  isTrustedInternalRequest,
 } from "../services/auth.js";
 
 import { getSettings } from "@/lib/localDb";
@@ -64,19 +61,11 @@ export async function handleImageGeneration(request) {
   const binaryOutput = url.searchParams.get("response_format") === "binary";
   const modelStr = body.model;
 
-  const apiKey = extractApiKey(request);
-  const settings = await getSettings();
-  let apiKeyInfo = null;
-  // Trusted internal (dashboard/CLI) requests act as the local owner — bypass ACL.
-  const trustedInternal = await isTrustedInternalRequest(request);
-  if (!trustedInternal && settings.requireApiKey) {
-    if (!apiKey) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    apiKeyInfo = await isValidApiKey(apiKey);
-    if (!apiKeyInfo) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
-  }
+  const auth = await authorizeModalityRequest(request, { kind: "image", kindLabel: "Image generation requests", allowInternal: true });
+  if (auth.error) return auth.error;
+  const { apiKey, apiKeyInfo, settings } = auth;
 
   if (!modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
-  if (!isKindAllowed(apiKeyInfo, "image")) return errorResponse(HTTP_STATUS.FORBIDDEN, "Image generation requests are not allowed for this API key");
   if (!body.prompt) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: prompt");
 
   // Combo expansion: model may be a combo name → run fallback/round-robin across models

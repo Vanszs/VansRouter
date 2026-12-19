@@ -1,20 +1,18 @@
 import { readBoundedJson } from "../utils/boundedBody.js";
 import {
+  authorizeModalityRequest,
   getProviderCredentials,
   markAccountUnavailable,
   clearAccountError,
-  extractApiKey,
-  isValidApiKey,
   isProviderAllowed,
   isComboAllowed,
-  isKindAllowed,
 } from "../services/auth.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { handleComboChat, getComboModelsFromData, stripComboPrefix } from "open-sse/services/combo.js";
-import { getSettings, getCombos } from "@/lib/localDb";
+import { getCombos } from "@/lib/localDb";
 import { AI_PROVIDERS, resolveProviderId } from "@/shared/constants/providers.js";
 import { isModelAllowed } from "../services/allowedModels.js";
 import { handleFetchCore } from "open-sse/handlers/fetch/index.js";
@@ -42,37 +40,19 @@ export async function handleFetch(request) {
 
   log.request("POST", `${reqUrl.pathname} | ${providerInput}`);
 
-  // Log API key (masked)
-  const apiKey = extractApiKey(request);
+  const auth = await authorizeModalityRequest(request, { kind: "webFetch", kindLabel: "Web fetch requests", allowInternal: true });
+  if (auth.error) return auth.error;
+  const { apiKey, apiKeyInfo, settings } = auth;
+
   if (apiKey) {
     log.debug("AUTH", `API Key: ${log.maskKey(apiKey)}`);
   } else {
     log.debug("AUTH", "No API key provided (local mode)");
   }
 
-  // Enforce API key if enabled in settings
-  const settings = await getSettings();
-  let apiKeyInfo = null;
-  if (settings.requireApiKey) {
-    if (!apiKey) {
-      log.warn("AUTH", "Missing API key (requireApiKey=true)");
-      return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    }
-    apiKeyInfo = await isValidApiKey(apiKey);
-    if (!apiKeyInfo) {
-      log.warn("AUTH", "Invalid API key (requireApiKey=true)");
-      return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
-    }
-  }
-
   if (!providerInput || typeof providerInput !== "string") {
     log.warn("FETCH", "Missing provider/model");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: provider (or model)");
-  }
-
-  if (!isKindAllowed(apiKeyInfo, "webFetch")) {
-    log.warn("AUTH", "Web fetch kind not allowed for API key");
-    return errorResponse(HTTP_STATUS.FORBIDDEN, "Web fetch requests are not allowed for this API key");
   }
 
   if (!targetUrl || typeof targetUrl !== "string") {

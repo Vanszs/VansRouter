@@ -445,6 +445,7 @@ describe("App-layer custom transport resolution (stt.js)", () => {
         }]),
       }));
       vi.doMock(AUTH, () => ({
+        authorizeModalityRequest: async () => ({ apiKey: null, apiKeyInfo: null, settings: { requireApiKey: false }, trustedInternal: false }),
         extractApiKey: () => null,
         isValidApiKey: async () => true,
         getProviderCredentials: async () => ({

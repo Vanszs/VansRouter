@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/sse/services/auth.js", () => ({
+  authorizeModalityRequest: async () => ({ apiKey: null, apiKeyInfo: null, settings: await mocks.getSettings(), trustedInternal: false }),
   getProviderCredentials: mocks.getProviderCredentials,
   markAccountUnavailable: mocks.markAccountUnavailable,
   clearAccountError: mocks.clearAccountError,

@@ -235,9 +235,11 @@ describe("Post-merge: hybrid security guards", () => {
 
   it("keeps the async search SSRF boundary", () => {
     const callers = read("open-sse/handlers/search/callers.js");
+    const helpers = read("open-sse/handlers/search/requestHelpers.js");
     const dispatcher = read("open-sse/handlers/search/index.js");
     expect(callers).toContain("export async function resolveBaseUrl");
-    expect(callers).toContain("await assertPublicUrl(override)");
+    expect(helpers).toContain("export async function resolveProviderBaseUrl");
+    expect(helpers).toContain("await assertPublicUrl(clientOverride)");
     expect(dispatcher).toContain("await buildSearchRequest");
   });
 });

@@ -204,7 +204,10 @@ function buildConnectOptions(insecure) {
 
 function evictOldest(cacheMap) {
   if (cacheMap.size >= MEMORY_CONFIG.proxyDispatchersMaxSize) {
-    cacheMap.delete(cacheMap.keys().next().value);
+    const oldest = cacheMap.keys().next().value;
+    const evicted = cacheMap.get(oldest);
+    cacheMap.delete(oldest);
+    evicted?.destroy?.();
   }
 }
 
@@ -337,6 +340,13 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
   }
 }
 
+function normalizeHeadersObject(headers) {
+  if (!headers) return {};
+  if (headers instanceof Headers) return Object.fromEntries(headers.entries());
+  if (Array.isArray(headers)) return Object.fromEntries(headers);
+  return { ...headers };
+}
+
 /**
  * Create HTTPS request with manual socket connection (bypass DNS)
  */
@@ -346,9 +356,31 @@ async function createBypassRequest(parsedUrl, realIP, options) {
   // CJS modules expose exports via .default in ESM dynamic import context
   const https = httpsModule.default ?? httpsModule;
   const net = netModule.default ?? netModule;
+  const signal = options?.signal;
 
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+      return;
+    }
+
     const socket = new net.Socket();
+    let req = null;
+    let settled = false;
+    const cleanup = () => { signal?.removeEventListener("abort", onAbort); };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onAbort = () => {
+      const err = signal.reason ?? Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
+      if (req) req.destroy(err);
+      else socket.destroy(err);
+      fail(err);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     socket.connect(HTTPS_PORT, realIP, () => {
       const reqOptions = {
@@ -363,12 +395,16 @@ async function createBypassRequest(parsedUrl, realIP, options) {
         path: parsedUrl.pathname + parsedUrl.search,
         method: options.method || "POST",
         headers: {
-          ...options.headers,
+          ...normalizeHeadersObject(options.headers),
           Host: parsedUrl.hostname,
         },
       };
 
-      const req = https.request(reqOptions, (res) => {
+      req = https.request(reqOptions, (res) => {
+        if (settled) { res.destroy(); return; }
+        settled = true;
+        res.once("close", cleanup);
+        res.once("end", cleanup);
         const response = {
           ok: res.statusCode >= HTTP_SUCCESS_MIN && res.statusCode < HTTP_SUCCESS_MAX,
           status: res.statusCode,
@@ -385,14 +421,14 @@ async function createBypassRequest(parsedUrl, realIP, options) {
         resolve(response);
       });
 
-      req.on("error", reject);
+      req.on("error", fail);
       if (options.body) {
         req.write(typeof options.body === "string" ? options.body : JSON.stringify(options.body));
       }
       req.end();
     });
 
-    socket.on("error", reject);
+    socket.on("error", fail);
   });
 }
 

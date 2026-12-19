@@ -1,15 +1,5 @@
 import { normalizeNousFreeModels } from "open-sse/services/nous.js";
-
-const OPENCODE_FREE_MODEL_IDS = new Set([
-  "beam-free",
-
-  "mimo-v2.6-flash-free",
-  "nemotron-3.5-super-vl-free",
-  "deepseek-v4.1-flash-free",
-  "glm-5.3-flash-free",
-  "nemotron-3.5-lightning-free",
-  "minimax-m3.1-flash-free",
-]);
+import { OPENCODE_FREE_MODEL_IDS } from "open-sse/providers/registry/opencode.js";
 
 // No dead-model list: upstream's rejections are volatile and a hardcoded snapshot
 // cannot expire. A bad id fails loudly on use instead. (One existed; it hid two
@@ -27,7 +17,6 @@ const NVIDIA_FREE_MODEL_IDS = new Set([
   "deepseek-ai/deepseek-v4-flash",
   "moonshotai/kimi-k2.6",
   "nvidia/nemotron-3-ultra-550b-a55b",
-  "nvidia/nv-embedqa-e5-v5"
 ]);
 
 export const FILTERS = {
@@ -92,7 +81,6 @@ export const FILTERS = {
           "deepseek-ai/deepseek-v4-flash": "DeepSeek V4 Flash",
           "moonshotai/kimi-k2.6": "Kimi K2.6",
           "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron 3 Ultra",
-          "nvidia/nv-embedqa-e5-v5": "NV EmbedQA E5 v5"
         };
         return { id: m.id, name: friendlyNames[m.id] || m.id };
       }),

@@ -33,20 +33,11 @@ import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { aggregateComboCapabilities } from "open-sse/services/combo.js";
 import { guardedFetch } from "@/shared/utils/ssrfGuard.js";
 import { ANTHROPIC_API_VERSION } from "open-sse/providers/shared.js";
+import { OPENCODE_FREE_MODEL_IDS } from "open-sse/providers/registry/opencode.js";
 
 const UPSTREAM_CONNECTION_RE = /[-_][0-9a-f]{8,}$/i;
 const LLM_KIND = "llm";
 const ALL_KINDS = [LLM_KIND, "tts", "embedding", "image", "imageToText", "stt", "video", "webSearch", "webFetch", "systemone"];
-const OPENCODE_FREE_MODEL_IDS = new Set([
-  "beam-free",
-
-  "mimo-v2.6-flash-free",
-  "nemotron-3.5-super-vl-free",
-  "deepseek-v4.1-flash-free",
-  "glm-5.3-flash-free",
-  "nemotron-3.5-lightning-free",
-  "minimax-m3.1-flash-free",
-]);
 
 const MODEL_TYPE_TO_KIND = {
   image: "image",
@@ -313,16 +304,15 @@ export async function fetchModelsFetcherIds(providerId, providerInfo) {
     return _modelsFetcherCache[providerId];
   }
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
     const response = await fetch(fetcher.url, {
       method: "GET",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
       signal: controller.signal,
     });
-    clearTimeout(timeoutId);
     if (!response.ok) {
       return _modelsFetcherCacheExpiry[providerId] > now ? _modelsFetcherCache[providerId] : [];
     }
@@ -370,6 +360,8 @@ export async function fetchModelsFetcherIds(providerId, providerInfo) {
     return result;
   } catch {
     return _modelsFetcherCache[providerId] || [];
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -411,16 +403,15 @@ async function fetchCompatibleModelIds(connection) {
     return [];
   }
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
     const response = await guardedFetch(url, {
       method: "GET",
       headers,
       cache: "no-store",
       signal: controller.signal,
     });
-    clearTimeout(timeoutId);
     if (!response.ok) return [];
     const data = await response.json();
     const rawModels = Array.isArray(data) ? data : (data?.data || data?.models || data?.results || []);
@@ -437,6 +428,8 @@ async function fetchCompatibleModelIds(connection) {
     return result;
   } catch {
     return _compatibleModelsCache.get(cacheKey)?.ids || [];
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 

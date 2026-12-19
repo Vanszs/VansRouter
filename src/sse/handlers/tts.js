@@ -1,9 +1,8 @@
 import { readBoundedJson } from "../utils/boundedBody.js";
 import {
-  extractApiKey, isValidApiKey,
+  authorizeModalityRequest,
   getProviderCredentials, markAccountUnavailable, clearAccountError,
-  isProviderAllowed, isComboAllowed, isKindAllowed,
-  isTrustedInternalRequest,
+  isProviderAllowed, isComboAllowed,
 } from "../services/auth.js";
 
 import { getSettings } from "@/lib/localDb";
@@ -35,19 +34,11 @@ export async function handleTts(request) {
   const style = typeof body.style === "string" ? body.style.slice(0, 1000) : "";
   log.request("POST", `${url.pathname} | ${modelStr} | format=${responseFormat}${language ? ` | lang=${language}` : ""}`);
 
-  const settings = await getSettings();
-  let apiKeyInfo = null;
-  // Trusted internal (dashboard/CLI) requests act as the local owner — bypass ACL.
-  const trustedInternal = await isTrustedInternalRequest(request);
-  if (!trustedInternal && settings.requireApiKey) {
-    const apiKey = extractApiKey(request);
-    if (!apiKey) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    apiKeyInfo = await isValidApiKey(apiKey);
-    if (!apiKeyInfo) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
-  }
+  const auth = await authorizeModalityRequest(request, { kind: "tts", kindLabel: "TTS requests", allowInternal: true });
+  if (auth.error) return auth.error;
+  const { apiKeyInfo, settings } = auth;
 
   if (!modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
-  if (!isKindAllowed(apiKeyInfo, "tts")) return errorResponse(HTTP_STATUS.FORBIDDEN, "TTS requests are not allowed for this API key");
   if (!body.input) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: input");
 
   // Combo expansion: model may be a combo name → run fallback/round-robin across models
@@ -123,10 +114,7 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
       if (excludeConnectionIds.size === 0) {
         if (provider === "ollama-local") {
           const result = await handleTtsCore({ provider, model, input: body.input, credentials: null, responseFormat, language, style });
-          if (result.success) {
-      await clearAccountError(credentials.connectionId, credentials, model);
-      return result.response;
-    }
+          if (result.success) return result.response;
           return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "TTS failed");
         }
         return errorResponse(HTTP_STATUS.BAD_REQUEST, `No credentials for provider: ${provider}`);

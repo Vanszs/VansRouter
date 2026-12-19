@@ -64,13 +64,19 @@ function successResult(data) {
   return { success: true, data, response: jsonResponse(data, 200) };
 }
 
-/** Origin of the deployment-configured endpoint, which may legitimately be internal. */
-function configuredOrigin(providerConfig) {
-  try {
-    return [new URL(providerConfig.baseUrl).origin];
-  } catch {
-    return [];
+/** Origins of deployment/admin-configured endpoints, which may legitimately be internal. */
+function configuredOrigins(providerConfig, providerSpecificData) {
+  const origins = [];
+  for (const raw of [providerConfig?.baseUrl, providerSpecificData?.baseUrl]) {
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    try {
+      const origin = new URL(raw.trim()).origin;
+      if (!origins.includes(origin)) origins.push(origin);
+    } catch {
+      // Ignore malformed optional URL
+    }
   }
+  return origins;
 }
 
 /**
@@ -117,10 +123,11 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
   log?.info?.("SEARCH", `${provider.id} | "${params.query.slice(0, 80)}" | type=${params.searchType}`);
 
   try {
-    const resp = typeof params.providerOptions?.baseUrl === "string"
+    const hasClientBaseUrl = typeof params.providerOptions?.baseUrl === "string" && params.providerOptions.baseUrl.trim().length > 0;
+    const resp = hasClientBaseUrl
       ? await guardedFetch(url, { ...init, headers: sanitizeHeaders(init.headers), signal: controller.signal })
       : await fetchPublic(url, { ...init, headers: sanitizeHeaders(init.headers), signal: controller.signal }, {
-        trustedOrigins: configuredOrigin(providerConfig),
+        trustedOrigins: configuredOrigins(providerConfig, params.providerSpecificData),
         maxRedirects: providerConfig.maxRedirects,
       });
     if (!resp.ok) {

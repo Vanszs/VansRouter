@@ -14,6 +14,21 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const authMocks = vi.hoisted(() => ({
+  authorizeModalityRequest: vi.fn(async (req, { kind, allowInternal = true } = {}) => {
+    const settings = await dbMocks.getSettings();
+    const trustedInternal = allowInternal ? await authMocks.isTrustedInternalRequest(req) : false;
+    let apiKeyInfo = null;
+    if (!trustedInternal && settings.requireApiKey) {
+      const apiKey = authMocks.extractApiKey(req);
+      if (!apiKey) return { error: new Response(JSON.stringify({ error: { message: "Missing API key" } }), { status: 401 }) };
+      apiKeyInfo = await authMocks.isValidApiKey(apiKey);
+      if (!apiKeyInfo) return { error: new Response(JSON.stringify({ error: { message: "Invalid API key" } }), { status: 401 }) };
+    }
+    if (kind && !authMocks.isKindAllowed(apiKeyInfo, kind)) {
+      return { error: new Response(JSON.stringify({ error: { message: `${kind} not allowed` } }), { status: 403 }) };
+    }
+    return { apiKey: null, apiKeyInfo, settings, trustedInternal };
+  }),
   getProviderCredentials: vi.fn(),
   markAccountUnavailable: vi.fn(async () => ({ shouldFallback: true, cooldownMs: 0 })),
   clearAccountError: vi.fn(async () => {}),

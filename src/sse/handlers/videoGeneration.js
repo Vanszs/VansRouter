@@ -1,14 +1,12 @@
+import { readBoundedBytes } from "../utils/boundedBody.js";
 import {
+  authorizeModalityRequest,
   getProviderCredentials,
   markAccountUnavailable,
   clearAccountError,
-  extractApiKey,
-  isValidApiKey,
   isProviderAllowed,
-  isKindAllowed,
-  isTrustedInternalRequest,
 } from "../services/auth.js";
-import { getSettings, getProviderConnectionById } from "@/lib/localDb";
+import { getProviderConnectionById } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { isModelAllowed } from "../services/allowedModels.js";
 import { handleVideoProxyCore, getVideoConfig, sanitizeSecrets } from "open-sse/handlers/videoCore.js";
@@ -52,27 +50,17 @@ const CREATE_ROTATION_STATUSES = new Set([
   HTTP_STATUS.RATE_LIMITED,
 ]);
 
-async function requireValidApiKey(request) {
-  const settings = await getSettings();
-  const trustedInternal = await isTrustedInternalRequest(request);
-  if (trustedInternal || !settings.requireApiKey) return { apiKeyInfo: null };
-
-  const apiKey = extractApiKey(request);
-  if (!apiKey) return { error: errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key") };
-  const apiKeyInfo = await isValidApiKey(apiKey);
-  if (!apiKeyInfo) return { error: errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key") };
-  return { apiKeyInfo };
-}
-
 /**
- * Read the request body once, byte-preserving.
+ * Read the request body once, byte-preserving and size-bounded.
  * JSON bodies are additionally parsed so the `model` provider prefix can be
  * resolved (and stripped) — everything else is forwarded exactly as received.
  */
 async function readForwardableBody(request) {
   const contentType = request.headers.get("content-type") || "";
+  const { buffer, error } = await readBoundedBytes(request);
+  if (error) return { error };
   if (contentType.includes("application/json")) {
-    const raw = await request.text();
+    const raw = buffer.toString("utf8");
     let parsed;
     try {
       parsed = JSON.parse(raw);
@@ -83,8 +71,7 @@ async function readForwardableBody(request) {
   }
   // Multipart (or any other content type): forward the exact bytes — parsing
   // and re-encoding FormData would change the multipart boundary.
-  const buf = Buffer.from(await request.arrayBuffer());
-  return { raw: buf, parsed: null, contentType };
+  return { raw: buffer, parsed: null, contentType };
 }
 
 async function resolveVideoProvider(parsedBody) {
@@ -119,7 +106,7 @@ function withConnectionHeader(response, connectionId) {
  * POST /v1/videos/{generations|edits|extensions} — async job creation proxy.
  */
 export async function handleVideoCreate(request, action) {
-  const auth = await requireValidApiKey(request);
+  const auth = await authorizeModalityRequest(request, { kind: "video", kindLabel: "Video generation requests", allowInternal: true });
   if (auth.error) return auth.error;
 
   const bodyInfo = await readForwardableBody(request);
@@ -128,9 +115,6 @@ export async function handleVideoCreate(request, action) {
   const resolved = await resolveVideoProvider(bodyInfo.parsed);
   if (resolved.error) return resolved.error;
   const { provider, model } = resolved;
-  if (!isKindAllowed(auth.apiKeyInfo, "video")) {
-    return errorResponse(HTTP_STATUS.FORBIDDEN, "Video generation requests are not allowed for this API key");
-  }
   if (!(await isProviderAllowed(auth.apiKeyInfo, provider))) {
     return errorResponse(HTTP_STATUS.FORBIDDEN, `Provider "${provider}" is not allowed for this API key`);
   }
@@ -216,12 +200,9 @@ export async function handleVideoCreate(request, action) {
  * caller pins the creating account via `x-connection-id` (returned on create).
  */
 export async function handleVideoGet(request, requestId) {
-  const auth = await requireValidApiKey(request);
+  const auth = await authorizeModalityRequest(request, { kind: "video", kindLabel: "Video generation requests", allowInternal: true });
   if (auth.error) return auth.error;
 
-  if (!isKindAllowed(auth.apiKeyInfo, "video")) {
-    return errorResponse(HTTP_STATUS.FORBIDDEN, "Video generation requests are not allowed for this API key");
-  }
   if (!requestId) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing video request id");
 
   const preferredConnectionId = request.headers.get("x-connection-id") || null;
