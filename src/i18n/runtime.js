@@ -157,14 +157,18 @@ function processTextNode(node) {
     return;
   }
 
-  if (!node._originalText) {
-    node._originalText = node.nodeValue;
+  const current = node.nodeValue;
+  const original = node._originalText;
+  const isOurTranslation = node._lastTranslated != null && current === node._lastTranslated;
+  if (original == null || (current !== original && !isOurTranslation)) {
+    node._originalText = current;
   }
 
   const translated = translate(node._originalText);
-  if (translated !== node.nodeValue) {
+  if (translated !== current) {
     node.nodeValue = translated;
   }
+  node._lastTranslated = translated;
 }
 
 // Process all text nodes and translatable attributes in element
