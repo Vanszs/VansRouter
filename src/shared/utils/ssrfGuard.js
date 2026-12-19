@@ -159,6 +159,8 @@ export async function guardedFetch(rawUrl, options = {}, { maxRedirects = 5 } = 
       const headers = new Headers(currentOptions.headers);
       headers.delete("authorization");
       headers.delete("proxy-authorization");
+      headers.delete("x-api-key");
+      headers.delete("cookie");
       currentOptions = { ...currentOptions, headers };
     }
     currentUrl = nextUrl;
