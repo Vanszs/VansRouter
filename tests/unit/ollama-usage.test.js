@@ -216,7 +216,7 @@ describe("getUsageForProvider(ollama)", () => {
       providerSpecificData: {},
     });
 
-    expect(usage.message).toMatch(/no usage limits/i);
+    expect(usage.message).toBe("Ollama Cloud did not report quota data for this connection.");
     expect(usage.quotas).toEqual({});
   });
 

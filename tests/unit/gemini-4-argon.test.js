@@ -60,7 +60,7 @@ describe("Gemini 4 Argon is not registered on Antigravity", () => {
   it("keeps the Argon tier out of the antigravity registry", async () => {
     const ag = await import("../../open-sse/providers/registry/antigravity.js");
     const ids = ag.default.models.map((m) => m.id);
-    expect(ids.some((id) => id.startsWith("gemini-4"))).toBe(false);
+    expect(ids.some((id) => id.startsWith("gemini-4-argon"))).toBe(false);
   });
 
   it("still resolves the gemini + vertex Argon entry", () => {

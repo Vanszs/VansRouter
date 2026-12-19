@@ -378,7 +378,7 @@ describe("handleImageGenerationCore", () => {
         headers: expect.objectContaining({
           authorization: "Bearer codex-token",
           "chatgpt-account-id": "account-123",
-          version: "0.167.1",
+          version: "0.177.1",
         }),
       })
     );

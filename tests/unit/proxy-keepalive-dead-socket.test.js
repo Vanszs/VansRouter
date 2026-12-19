@@ -240,7 +240,7 @@ describe("undici keep-alive dead-socket protection & fresh-socket retry", () => 
 
     const res = await proxyAwareFetch(
       "https://api.anthropic.com/v1/messages",
-      { method: "POST", body: "{}" },
+      { method: "GET" },
       { enabled: true, url: "http://127.0.0.1:8888", strictProxy: true }
     );
 

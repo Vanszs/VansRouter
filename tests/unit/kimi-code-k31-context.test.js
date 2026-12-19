@@ -7,6 +7,7 @@ vi.mock("@/lib/localDb", () => ({
   getCombos: async () => [],
   getCustomModels: async () => [],
   getModelAliases: async () => ({}),
+  saveCachedProviderModels: async () => {},
 }));
 vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
 

@@ -1971,6 +1971,9 @@ export function getCapabilitiesForModel(provider, model, catalogProvider = provi
   // CommandCode serves every model over one /alpha/generate wire, so the family
   // patterns below (deepseek-v4 → thinkingFormat deepseek, no vision) must not win.
   if (provider === "commandcode" || provider === "cmc") {
+    const providerCaps = PROVIDER_CAPABILITIES.commandcode;
+    if (providerCaps?.[model]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[model] };
+    if (providerCaps?.[baseModel]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[baseModel] };
     return {
       ...DEFAULT_CAPABILITIES,
       reasoning: true,

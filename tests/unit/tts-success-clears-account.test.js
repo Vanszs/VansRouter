@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
   clearAccountError: vi.fn(),
   extractApiKey: vi.fn(() => null),
   isValidApiKey: vi.fn(),
+  isTrustedInternalRequest: vi.fn(() => false),
+  isProviderAllowed: () => true,
+  isComboAllowed: () => true,
+  isKindAllowed: () => true,
   getSettings: vi.fn(),
   getModelInfo: vi.fn(),
   getComboModels: vi.fn(),
@@ -21,6 +25,10 @@ vi.mock("@/sse/services/auth.js", () => ({
   clearAccountError: mocks.clearAccountError,
   extractApiKey: mocks.extractApiKey,
   isValidApiKey: mocks.isValidApiKey,
+  isTrustedInternalRequest: mocks.isTrustedInternalRequest,
+  isProviderAllowed: mocks.isProviderAllowed,
+  isComboAllowed: mocks.isComboAllowed,
+  isKindAllowed: mocks.isKindAllowed,
 }));
 
 vi.mock("@/lib/localDb", () => ({

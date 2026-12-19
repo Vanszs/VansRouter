@@ -179,23 +179,23 @@ describe("HuggingFace image-to-image models", () => {
     }
   });
 
-  it("sends the source image as inputs and the prompt under parameters", async () => {
+  it("sends fal's prompt and image_urls for edit models", async () => {
     const body = await imageAdapter.buildBody("Qwen/Qwen-Image-Edit", {
       prompt: "make it snow",
       image: "data:image/png;base64,AAAA",
     });
 
-    expect(body.inputs).toBe("AAAA");
-    expect(body.parameters).toEqual({ prompt: "make it snow" });
+    expect(body).toEqual({ prompt: "make it snow", sync_mode: true, image_urls: ["data:image/png;base64,AAAA"] });
+    expect(body.inputs).toBeUndefined();
 
     // A bare base64 payload and an `images` array are both accepted.
-    expect((await imageAdapter.buildBody("black-forest-labs/FLUX.2-dev", { prompt: "winter", image: "AAAA" })).inputs).toBe(
-      "AAAA"
-    );
+    expect((await imageAdapter.buildBody("black-forest-labs/FLUX.2-dev", { prompt: "winter", image: "AAAA" })).image_urls).toEqual([
+      "data:image/png;base64,AAAA",
+    ]);
     expect(
-      (await imageAdapter.buildBody("Qwen/Qwen-Image-Edit-2509", { prompt: "winter", images: ["data:image/png;base64,BBBB"] }))
-        .inputs
-    ).toBe("BBBB");
+      (await imageAdapter.buildBody("Qwen/Qwen-Image-Edit-2509", { prompt: "winter", images: ["data:image/png;base64,BBBB", "https://example.com/c.png"] }))
+        .image_urls
+    ).toEqual(["data:image/png;base64,BBBB", "https://example.com/c.png"]);
   });
 
   it("throws a descriptive error when an image-to-image model gets no source image", async () => {
@@ -204,13 +204,19 @@ describe("HuggingFace image-to-image models", () => {
     );
   });
 
-  it("keeps the text-to-image shape prompt-only", async () => {
+  it("keeps the text-to-image shape prompt-only, with size and n mapped to fal", async () => {
     const body = await imageAdapter.buildBody("black-forest-labs/FLUX.1-schnell", {
       prompt: "a lighthouse",
       image: "data:image/png;base64,AAAA",
     });
 
-    expect(body).toEqual({ inputs: "a lighthouse" });
+    expect(body).toEqual({ prompt: "a lighthouse", sync_mode: true });
+    const sized = await imageAdapter.buildBody("black-forest-labs/FLUX.1-schnell", {
+      prompt: "a lighthouse",
+      size: "1024x768",
+      n: 2,
+    });
+    expect(sized).toEqual({ prompt: "a lighthouse", sync_mode: true, num_images: 2, image_size: { width: 1024, height: 768 } });
   });
 });
 

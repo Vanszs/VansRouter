@@ -135,18 +135,18 @@ describe("Gemini API (generateContent) long decode", () => {
   });
 
   it("leaves single-hop requests untouched", async () => {
-    const upstream = jsonResponse({ candidates: [cand([{ text: "hi" }], { finishReason: "STOP" })] });
-    fetchMock.mockResolvedValueOnce(upstream);
+    const payload = { candidates: [cand([{ text: "hi" }], { finishReason: "STOP" })] };
+    fetchMock.mockResolvedValueOnce(jsonResponse(payload));
     const { response } = await run(false, { maxOutputTokens: 8192 });
-    expect(response).toBe(upstream);
+    expect(await response.json()).toEqual(payload);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not loop for models without long decode", async () => {
-    const upstream = jsonResponse({ candidates: [cand([{ text: "x" }], { finishReason: "CONTINUATION", continuationToken: "tok1" })] });
-    fetchMock.mockResolvedValueOnce(upstream);
+    const payload = { candidates: [cand([{ text: "x" }], { finishReason: "CONTINUATION", continuationToken: "tok1" })] };
+    fetchMock.mockResolvedValueOnce(jsonResponse(payload));
     const { response } = await run(false, { maxOutputTokens: LONG }, "gemini-4-argon");
-    expect(response).toBe(upstream);
+    expect(await response.json()).toEqual(payload);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
