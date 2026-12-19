@@ -4,6 +4,10 @@ vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({ requireApiKey: fal
 vi.mock("@/sse/services/auth.js", () => ({
   extractApiKey: vi.fn(),
   isValidApiKey: vi.fn(),
+  isTrustedInternalRequest: vi.fn(() => false),
+  isProviderAllowed: () => true,
+  isComboAllowed: () => true,
+  isKindAllowed: () => true,
   getProviderCredentials: async () => ({ apiKey: "openrouter-test", connectionId: "connection" }),
   markAccountUnavailable: vi.fn(async () => ({ shouldFallback: false })),
   clearAccountError: vi.fn(),

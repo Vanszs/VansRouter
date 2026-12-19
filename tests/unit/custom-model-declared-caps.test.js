@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
   getProviderConnections: vi.fn(async () => []),
   getCombos: vi.fn(async () => []),
   getModelAliases: vi.fn(async () => ({})),
+  saveCachedProviderModels: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/db/index.js", () => db);
@@ -19,10 +20,9 @@ vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: vi.fn(async () => 
 
 const { getCapabilitiesForModel, setCustomCapsSource } = await import("../../open-sse/providers/capabilities.js");
 const { getDeclaredCaps, installCustomCapsSource, reloadCustomCaps } = await import("../../open-sse/providers/customCapsOverride.js");
-const { augmentModelsWithCapacityAdapter } = await import("../../open-sse/services/capacityAdapter.js");
 const { FORMATS } = await import("../../open-sse/translator/formats.js");
 const { stripUnsupportedModalities } = await import("../../open-sse/translator/concerns/modality.js");
-const { buildModelsList } = await import("../../src/app/api/v1/models/route.js");
+const { buildModelsList, invalidateAllowedModelsCache } = await import("../../src/sse/services/allowedModels.js");
 
 const NODE = "openai-compatible-chat-00000000-0000-0000-0000-000000000000";
 const OTHER_NODE = "openai-compatible-chat-11111111-1111-1111-1111-111111111111";
@@ -51,6 +51,7 @@ afterEach(async () => {
   await declare([]);
   db.getProviderConnections.mockResolvedValue([]);
   setCustomCapsSource(null);
+  invalidateAllowedModelsCache();
 });
 
 describe("declared caps of a custom model", () => {
@@ -137,8 +138,6 @@ describe("declared caps of a custom model", () => {
 });
 
 describe("what the declared caps change on the request path", () => {
-  const settings = { capacityAdapter: { vision: { enabled: true, models: ["oc/gpt-4o"] } } };
-  const target = [`${PREFIX}/${MODEL}`];
   const imageRequest = () => ({
     model: `${PREFIX}/${MODEL}`,
     messages: [{
@@ -150,10 +149,10 @@ describe("what the declared caps change on the request path", () => {
     }],
   });
 
-  it("keeps a vision request on the user's model instead of the adapter pool", async () => {
-    expect(augmentModelsWithCapacityAdapter(target, ["vision"], settings)).toEqual(["oc/gpt-4o", ...target]);
+  it("reports declared vision capability directly from getCapabilitiesForModel", async () => {
+    expect(getCapabilitiesForModel(NODE, MODEL).vision).toBe(false);
     await declare([saved(NODE, MODEL, { vision: true })]);
-    expect(augmentModelsWithCapacityAdapter(target, ["vision"], settings)).toBe(target);
+    expect(getCapabilitiesForModel(NODE, MODEL).vision).toBe(true);
   });
 
   it("lets the image through to the endpoint instead of stripping it", async () => {
@@ -182,6 +181,7 @@ describe("what the declared caps change on the request path", () => {
 
     expect(await advertised()).toMatchObject({ vision: false });
     await declare([saved(NODE, MODEL, { vision: true })]);
+    invalidateAllowedModelsCache();
     expect(await advertised()).toMatchObject({ vision: true });
   });
 });

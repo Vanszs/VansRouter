@@ -5,6 +5,7 @@ import { getRequestTranslator } from "../../open-sse/translator/registry.js";
 import { translateRequest, translateResponse, initState } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
 import { AntigravityExecutor } from "../../open-sse/executors/antigravity.js";
+import { ANTIGRAVITY_DEFAULT_SYSTEM } from "../../open-sse/config/appConstants.js";
 
 const AG2O = (req) =>
   translateRequest(FORMATS.ANTIGRAVITY, FORMATS.OPENAI, "m", { request: req }, true, null, null);
@@ -28,9 +29,10 @@ describe("Antigravity request sanitization", () => {
     const out = new AntigravityExecutor().transformRequest("gemini-3-flash", input);
     const parts = out.request.systemInstruction.parts;
 
-    expect(parts[0].text).toBe("prefix  suffix");
-    expect(parts[1]).toEqual({ inlineData: { mimeType: "text/plain", data: "keep" } });
-    expect(parts[2].text).toBe("Keep this prompt.");
+    expect(parts[0].text).toBe(ANTIGRAVITY_DEFAULT_SYSTEM);
+    expect(parts[1].text).toBe("prefix  suffix");
+    expect(parts[2]).toEqual({ inlineData: { mimeType: "text/plain", data: "keep" } });
+    expect(parts[3].text).toBe("Keep this prompt.");
     expect(input.request.systemInstruction.parts[0].text).toContain("Claude Agent SDK");
   });
 });
@@ -217,7 +219,7 @@ describe("Antigravity executor", () => {
     expect(req.stream_options).toBeUndefined();
   });
 
-  it("preserves generationConfig.maxOutputTokens cap at 16384", () => {
+  it("preserves generationConfig.maxOutputTokens cap at 64000", () => {
     const out = new AntigravityExecutor().transformRequest("gemini-3.5-flash-low", {
       request: {
         contents: [{ role: "user", parts: [{ text: "hi" }] }],
@@ -225,7 +227,7 @@ describe("Antigravity executor", () => {
       },
     }, true, { projectId: "p", connectionId: "c" });
 
-    expect(out.request.generationConfig.maxOutputTokens).toBe(16384);
+    expect(out.request.generationConfig.maxOutputTokens).toBe(64000);
   });
 
   it("preserves translated envelope contents instead of reading nested request.request", () => {
@@ -244,7 +246,10 @@ describe("Antigravity executor", () => {
     }, true, { projectId: "project-1", connectionId: "conn-1" });
 
     expect(out.request.contents).toEqual([{ role: "user", parts: [{ text: "hello" }] }]);
-    expect(out.request.systemInstruction).toEqual({ role: "user", parts: [{ text: "You are helpful" }] });
+    expect(out.request.systemInstruction).toEqual({
+      role: "user",
+      parts: [{ text: ANTIGRAVITY_DEFAULT_SYSTEM }, { text: "You are helpful" }],
+    });
     expect(out.request.generationConfig.maxOutputTokens).toBe(32);
     // Normalized to Antigravity's numeric int64 format, not echoed verbatim.
     expect(out.request.sessionId).toMatch(/^-?\d+$/);

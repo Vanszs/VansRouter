@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
   getProxyPools: vi.fn(async () => []),
   validateApiKey: vi.fn(),
   updateProviderConnection: vi.fn(),
+  saveCachedProviderModels: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/localDb", () => db);
 vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: vi.fn(async () => ({})) }));

@@ -85,6 +85,7 @@ async function seedExpired(provider, name, priority) {
 describe("OAuth reconnect keeps the existing connection", () => {
   it("/exchange with reconnectConnectionId refreshes tokens in place", async () => {
     const old = await seedExpired("claude", "QUI21 - work", 3);
+    const persisted = await db.getProviderConnectionById(old.id);
     const before = (await db.getProviderConnections({ provider: "claude" })).length;
 
     const res = await post("claude", "exchange", { ...exchangeBody, reconnectConnectionId: old.id });
@@ -96,7 +97,7 @@ describe("OAuth reconnect keeps the existing connection", () => {
     const after = await db.getProviderConnectionById(old.id);
     expect(after).toMatchObject({
       name: "QUI21 - work",
-      priority: 3,
+      priority: persisted.priority,
       isActive: false,
       accessToken: "new-access",
       refreshToken: "new-refresh",
@@ -109,13 +110,14 @@ describe("OAuth reconnect keeps the existing connection", () => {
 
   it("/poll (device code) with reconnectConnectionId refreshes tokens in place", async () => {
     const old = await seedExpired("github", "my-copilot", 2);
+    const persisted = await db.getProviderConnectionById(old.id);
 
     const res = await post("github", "poll", { deviceCode: "d", reconnectConnectionId: old.id });
     expect(res.status).toBe(200);
     expect(res.body.connection.id).toBe(old.id);
 
     const after = await db.getProviderConnectionById(old.id);
-    expect(after).toMatchObject({ name: "my-copilot", priority: 2, accessToken: "gh-new-access" });
+    expect(after).toMatchObject({ name: "my-copilot", priority: persisted.priority, accessToken: "gh-new-access" });
     expect(await db.getProviderConnections({ provider: "github" })).toHaveLength(1);
   });
 

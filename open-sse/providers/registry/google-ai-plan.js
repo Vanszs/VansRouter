@@ -19,6 +19,7 @@ export default {
     },
   },
   category: "oauth",
+  authModes: ["oauth"],
   transport: {
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     format: "gemini",

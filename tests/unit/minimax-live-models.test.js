@@ -6,12 +6,13 @@ vi.mock("@/lib/localDb", () => ({
   getCombos: async () => [],
   getCustomModels: async () => [],
   getModelAliases: async () => ({}),
+  saveCachedProviderModels: async () => {},
 }));
 vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
 vi.mock("@/models", () => ({ getProviderConnectionById: async () => db.connection }));
 
 import { resolveMiniMaxModels } from "../../open-sse/services/minimaxModels.js";
-import { buildModelsList } from "@/app/api/v1/models/route.js";
+import { buildModelsList, invalidateAllowedModelsCache } from "@/sse/services/allowedModels.js";
 import { GET as getDashboardModels } from "@/app/api/providers/[id]/models/route.js";
 
 const OPENAI = "https://api.minimax.io/v1/models";
@@ -19,6 +20,7 @@ const ANTHROPIC = "https://api.minimax.io/anthropic/v1/models";
 const connection = (id) => ({ id, provider: "minimax", apiKey: `fixture-${id}`, isActive: true });
 
 afterEach(() => {
+  invalidateAllowedModelsCache();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -73,6 +75,7 @@ describe("MiniMax live discovery", () => {
     expect(reply.status).toBe(200);
     expect((await reply.json()).models.some(({ id }) => id === "MiniMax-Newly-Listed")).toBe(true);
     db.connection.providerSpecificData = { enabledModels: ["MiniMax-M4"] };
+    invalidateAllowedModelsCache();
     const restricted = await buildModelsList(["llm"]);
     expect(restricted.some(({ id }) => id === "minimax/MiniMax-Newly-Listed")).toBe(false);
   });

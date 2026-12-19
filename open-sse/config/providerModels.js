@@ -166,7 +166,7 @@ export function getModelUpstreamId(aliasOrId, modelId, clientBody = null) {
 
 export function resolveAntigravityUpstreamModel(model) {
   const upstream = getModelUpstreamId("ag", model) || model;
-  return upstream.replace(/-tiered\([^)]*\)$/, "-tiered");
+  return upstream.replace(/\([^)]*\)$/, "");
 }
 
 export function getModelQuotaFamily(aliasOrId, modelId) {

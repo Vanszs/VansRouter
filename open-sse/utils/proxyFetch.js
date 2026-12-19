@@ -323,7 +323,6 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
     const replayableMethod = replayMethod === "GET" || replayMethod === "HEAD";
     if (
       replayableMethod
-      && !proxyUrl
       && !forceFreshSocket
       && !options.directFetch
       && !options.signal?.aborted
