@@ -1,0 +1,33 @@
+@keyframes topologyRouterCharge {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.05);
+  }
+}
+
+.routerAura {
+  position: absolute;
+  inset: -12px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 20px;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--color-primary) 60%, transparent),
+    rgba(251, 191, 36, 0.38) 45%,
+    rgba(34, 211, 238, 0.3) 72%,
+    transparent 100%
+  );
+  filter: blur(9px);
+  animation: topologyRouterCharge 0.75s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .routerAura {
+    animation: none !important;
+  }
+}

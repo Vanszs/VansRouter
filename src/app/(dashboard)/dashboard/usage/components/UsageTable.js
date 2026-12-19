@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useCallback, useMemo, Fragment, useEffect } from "react";
+import { useState, useCallback, Fragment, useEffect } from "react";
 import Card from "@/shared/components/Card";
 import Badge from "@/shared/components/Badge";
+import { USAGE_VALUE_COLUMNS } from "@/shared/utils/usageGrouping";
 
 const _nf = new Intl.NumberFormat();
 const fmt = (n) => _nf.format(n || 0);
@@ -29,13 +30,16 @@ function ValueCells({ item, viewMode, isSummary = false }) {
   if (viewMode === "tokens") {
     return (
       <>
-        <td className="px-6 py-3 text-right text-text-muted">
+        <td className="px-3 py-2.5 text-right text-text-muted">
           {isSummary && item.promptTokens === undefined ? "—" : fmt(item.promptTokens)}
         </td>
-        <td className="px-6 py-3 text-right text-text-muted">
+        <td className="px-3 py-2.5 text-right text-text-muted">
+          {isSummary && item.cachedTokens === undefined ? "—" : fmt(item.cachedTokens)}
+        </td>
+        <td className="px-3 py-2.5 text-right text-text-muted">
           {isSummary && item.completionTokens === undefined ? "—" : fmt(item.completionTokens)}
         </td>
-        <td className="px-6 py-3 text-right font-medium">
+        <td className="px-3 py-2.5 text-right font-medium">
           {fmt(item.totalTokens)}
         </td>
       </>
@@ -43,13 +47,16 @@ function ValueCells({ item, viewMode, isSummary = false }) {
   }
   return (
     <>
-      <td className="px-6 py-3 text-right text-text-muted">
+      <td className="px-3 py-2.5 text-right text-text-muted">
         {isSummary && item.inputCost === undefined ? "—" : fmtCost(item.inputCost)}
       </td>
-      <td className="px-6 py-3 text-right text-text-muted">
+      <td className="px-3 py-2.5 text-right text-text-muted">
+        {isSummary && item.cachedCost === undefined ? "—" : fmtCost(item.cachedCost)}
+      </td>
+      <td className="px-3 py-2.5 text-right text-text-muted">
         {isSummary && item.outputCost === undefined ? "—" : fmtCost(item.outputCost)}
       </td>
-      <td className="px-6 py-3 text-right font-medium text-warning">
+      <td className="px-3 py-2.5 text-right font-medium text-warning">
         {fmtCost(item.totalCost || item.cost)}
       </td>
     </>
@@ -113,20 +120,7 @@ export default function UsageTable({
     }
   }, [expanded, storageKey]);
 
-  const valueColumns = useMemo(() => {
-    if (viewMode === "tokens") {
-      return [
-        { field: "promptTokens", label: "Input Tokens" },
-        { field: "completionTokens", label: "Output Tokens" },
-        { field: "totalTokens", label: "Total Tokens" },
-      ];
-    }
-    return [
-      { field: "promptTokens", label: "Input Cost" },
-      { field: "completionTokens", label: "Output Cost" },
-      { field: "cost", label: "Total Cost" },
-    ];
-  }, [viewMode]);
+  const valueColumns = viewMode === "tokens" ? USAGE_VALUE_COLUMNS.tokens : USAGE_VALUE_COLUMNS.costs;
 
   const totalColSpan = columns.length + valueColumns.length;
 
@@ -142,7 +136,7 @@ export default function UsageTable({
               {columns.map((col) => (
                 <th
                   key={col.field}
-                  className={`px-6 py-3 cursor-pointer hover:bg-bg-subtle/50 ${col.align === "right" ? "text-right" : ""}`}
+                  className={`px-3 py-2.5 cursor-pointer hover:bg-bg-subtle/50 ${col.align === "right" ? "text-right" : ""}`}
                   onClick={() => onToggleSort(tableType, col.field)}
                 >
                   {col.label}{" "}
@@ -152,7 +146,7 @@ export default function UsageTable({
               {valueColumns.map((col) => (
                 <th
                   key={col.field}
-                  className="px-6 py-3 text-right cursor-pointer hover:bg-bg-subtle/50"
+                  className="px-3 py-2.5 text-right cursor-pointer hover:bg-bg-subtle/50"
                   onClick={() => onToggleSort(tableType, col.field)}
                 >
                   {col.label}{" "}
@@ -169,7 +163,7 @@ export default function UsageTable({
                   className="group-summary cursor-pointer hover:bg-bg-subtle/50 transition-colors"
                   onClick={() => toggleGroup(group.groupKey)}
                 >
-                  <td className="px-6 py-3">
+                  <td className="px-3 py-2.5">
                     <div className="flex items-center gap-2">
                       <span className={`material-symbols-outlined text-[18px] text-text-muted transition-transform ${expanded.has(group.groupKey) ? "rotate-90" : ""}`}>
                         chevron_right

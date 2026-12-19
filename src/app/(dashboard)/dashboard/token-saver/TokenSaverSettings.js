@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Button, Card, ConfirmModal, Input, Modal, Select, Toggle } from "@/shared/components";
+import { translate } from "@/i18n/runtime";
 
 const EMPTY_PRESET = { name: "", system: "", pairs: [] };
 const PROMPT_FIELD = "w-full rounded-lg border border-border bg-transparent p-2.5 text-sm focus:border-primary focus:outline-none";
@@ -15,7 +16,11 @@ function CustomPromptPresets({ settings, onChange }) {
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
-  useEffect(() => { setMounted(true); }, []);
+  useEffect(() => {
+    // Intentional client-mount gate for createPortal(..., document.body).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMounted(true);
+  }, []);
   const selected = presets.find(p => p.name === active);
   const editor = draft || EMPTY_PRESET;
 
@@ -350,7 +355,7 @@ export default function TokenSaverSettings({
                       onClick={() => handleRemoveExtra(extra)}
                       disabled={removingExtra === extra}
                       className="ml-1 text-error underline hover:opacity-80 disabled:opacity-50"
-                      title={`Uninstall [${extra}]`}
+                      title={`${translate("Uninstall")} [${extra}]`}
                     >
                       {removingExtra === extra ? "Uninstalling…" : "Uninstall"}
                     </button>
@@ -387,7 +392,7 @@ export default function TokenSaverSettings({
               >
                 {extrasActionLoading
                   ? "Installing…"
-                  : `Install [proxy,${pendingExtras.join(",")}]`}
+                  : `${translate("Install")} [proxy,${pendingExtras.join(",")}]`}
               </button>
             )}
           </div>

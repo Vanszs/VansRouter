@@ -73,7 +73,7 @@ export default function ProviderBarChart({ byProvider }) {
               tickLine={false}
               axisLine={false}
               tickFormatter={fmt}
-              width={44}
+              width={50}
             />
             <Tooltip
               contentStyle={{

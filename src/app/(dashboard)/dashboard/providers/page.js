@@ -11,10 +11,11 @@ import {
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import { getProviderIconSrc } from "@/shared/utils/providerIcon";
 import { getProviderAuthTypes } from "@/shared/utils/providerAuth";
-import { OAUTH_PROVIDERS, APIKEY_PROVIDERS } from "@/shared/constants/config";
 import {
   FREE_PROVIDERS,
   FREE_TIER_PROVIDERS,
+  OAUTH_PROVIDERS,
+  APIKEY_PROVIDERS,
   WEB_COOKIE_PROVIDERS,
   OPENAI_COMPATIBLE_PREFIX,
   ANTHROPIC_COMPATIBLE_PREFIX,
@@ -23,6 +24,8 @@ import Link from "next/link";
 import { getProviderConnectionStats, expandAuthTypes } from "@/shared/utils/providerStats";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
+import { useHeaderFilterStore } from "@/store/headerFilterStore";
+import { STATUS_FILTER_OPTIONS, matchesStatusFilter } from "./utils";
 import ModelAvailabilityBadge from "./components/ModelAvailabilityBadge";
 import AddCompatibleModal from "./components/AddCompatibleModal";
 import { useCircuitBreakers } from "@/shared/hooks/useCircuitBreakers";
@@ -65,6 +68,9 @@ export default function ProvidersPage() {
     useState(false);
   const [testingMode, setTestingMode] = useState(null);
   const [testResults, setTestResults] = useState(null);
+  const statusFilter = useHeaderFilterStore((s) => s.value);
+  const registerFilter = useHeaderFilterStore((s) => s.register);
+  const unregisterFilter = useHeaderFilterStore((s) => s.unregister);
   const notify = useNotificationStore();
   const searchQuery = useHeaderSearchStore((s) => s.query);
   const registerSearch = useHeaderSearchStore((s) => s.register);
@@ -76,11 +82,19 @@ export default function ProvidersPage() {
     return () => unregisterSearch();
   }, [registerSearch, unregisterSearch]);
 
+  useEffect(() => {
+    registerFilter(STATUS_FILTER_OPTIONS, "all");
+    return () => unregisterFilter();
+  }, [registerFilter, unregisterFilter]);
+
   const matchSearch = (name) => {
     if (!searchQuery.trim()) return true;
     if (!name) return false;
     return name.toLowerCase().includes(searchQuery.trim().toLowerCase());
   };
+
+  const matchStatus = (stats, isNoAuth = false) =>
+    matchesStatusFilter(statusFilter, stats, isNoAuth);
 
   const sortByPriority = (entries) =>
     [...entries].sort(([ka, a], [kb, b]) => {
@@ -171,8 +185,8 @@ export default function ProvidersPage() {
         textIcon: "OC",
         apiType: node.apiType,
       }))
-      .filter((p) => matchSearch(p.name));
-  }, [providerNodes, matchSearch]);
+      .filter((p) => matchSearch(p.name) && matchStatus(getProviderConnectionStats(connections, p.id, "apikey")));
+  }, [providerNodes, matchSearch, statusFilter, connections]);
 
   const anthropicCompatibleProviders = useMemo(() => {
     return providerNodes
@@ -183,30 +197,41 @@ export default function ProvidersPage() {
         color: "#D97757",
         textIcon: "AC",
       }))
-      .filter((p) => matchSearch(p.name));
-  }, [providerNodes, matchSearch]);
+      .filter((p) => matchSearch(p.name) && matchStatus(getProviderConnectionStats(connections, p.id, "apikey")));
+  }, [providerNodes, matchSearch, statusFilter, connections]);
 
   const oauthEntries = useMemo(() => {
     return sortByPriority(
-      Object.entries(OAUTH_PROVIDERS).filter(([, info]) => !info.hidden && matchSearch(info.name)),
+      Object.entries(OAUTH_PROVIDERS).filter(
+        ([key, info]) =>
+          !info.hidden &&
+          matchSearch(info.name) &&
+          matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
+      ),
     );
-  }, [matchSearch, connections]);
+  }, [matchSearch, statusFilter, connections]);
 
   const freeEntries = useMemo(() => {
     return Object.entries(FREE_PROVIDERS)
-      .filter(([, info]) => !info.hidden && matchSearch(info.name))
+      .filter(
+        ([key, info]) =>
+          !info.hidden &&
+          matchSearch(info.name) &&
+          matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
+      )
       .sort(([, a], [, b]) => (b.noAuth ? 1 : 0) - (a.noAuth ? 1 : 0));
-  }, [matchSearch]);
+  }, [matchSearch, statusFilter, connections]);
 
   // Free Tier cards may be OAuth-only (e.g. Kimchi) or dual-auth. Use the
   // registry auth modes instead of assuming every card is API-key-only.
   const freeTierEntries = useMemo(() => {
     return Object.entries(FREE_TIER_PROVIDERS)
       .filter(
-        ([, info]) =>
+        ([key, info]) =>
           !info.hidden &&
           matchSearch(info.name) &&
-          (info.serviceKinds ?? ["llm"]).includes("llm"),
+          (info.serviceKinds ?? ["llm"]).includes("llm") &&
+          matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
       )
       .sort(([ka, a], [kb, b]) => {
         const pa = a.priority ?? 999;
@@ -219,16 +244,17 @@ export default function ProvidersPage() {
         if (ca !== cb) return ca - cb;
         return (a.name || "").localeCompare(b.name || "");
       });
-  }, [matchSearch, connections]);
+  }, [matchSearch, statusFilter, connections]);
 
   // API Key: connected providers first, then alphabetical by name
   const apikeyEntries = useMemo(() => {
     return Object.entries(APIKEY_PROVIDERS)
       .filter(
-        ([, info]) =>
+        ([key, info]) =>
           !info.hidden &&
           (info.serviceKinds ?? ["llm"]).includes("llm") &&
-          matchSearch(info.name),
+          matchSearch(info.name) &&
+          matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
       )
       .sort(([ka, a], [kb, b]) => {
         const ca = getProviderConnectionStats(connections, ka, getProviderAuthTypes(a)).total > 0 ? 0 : 1;
@@ -236,14 +262,15 @@ export default function ProvidersPage() {
         if (ca !== cb) return ca - cb;
         return (a.name || "").localeCompare(b.name || "");
       });
-  }, [matchSearch, connections]);
+  }, [matchSearch, statusFilter, connections]);
 
   const webCookieEntries = useMemo(() => {
     return Object.entries(WEB_COOKIE_PROVIDERS)
       .filter(
-        ([, info]) =>
+        ([key, info]) =>
           !info.hidden &&
-          matchSearch(info.name),
+          matchSearch(info.name) &&
+          matchStatus(getProviderConnectionStats(connections, key, "cookie"), info.noAuth),
       )
       .sort(([ka, a], [kb, b]) => {
         const ca = getProviderConnectionStats(connections, ka, "cookie").total > 0 ? 0 : 1;
@@ -251,7 +278,7 @@ export default function ProvidersPage() {
         if (ca !== cb) return ca - cb;
         return (a.name || "").localeCompare(b.name || "");
       });
-  }, [matchSearch, connections]);
+  }, [matchSearch, statusFilter, connections]);
   const isApikeySearching = !!searchQuery.trim();
   const visibleApikeyEntries =
     isApikeySearching || showAllApikey

@@ -12,19 +12,36 @@ import {
   Controls,
   BaseEdge,
   getBezierPath,
+  useStore,
+  useUpdateNodeInternals,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
+import styles from "./ProviderTopology.module.css";
 
 // Force-stop FE animation if a provider stays active longer than this
 const FE_ACTIVE_TIMEOUT_MS = 60000;
 const FE_ACTIVE_TICK_MS = 1000;
 const FIT_VIEW_OPTS = { padding: 0.2, duration: 200 };
 
-// Kame + electric particles along active edges
-const KAME_PARTICLE_COUNT = 6;
-const SPARK_COUNT = 5;
+// Energy orbs + electric sparks along active edges (trimmed for GPU perf)
+const KAME_PARTICLE_COUNT = 3;
+const SPARK_COUNT = 2;
+
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduced(query.matches);
+    update();
+    query.addEventListener?.("change", update);
+    return () => query.removeEventListener?.("change", update);
+  }, []);
+
+  return reduced;
+}
 
 function getProviderConfig(providerId) {
   return AI_PROVIDERS[providerId] || { color: "#6b7280", name: providerId };
@@ -118,13 +135,14 @@ function ProviderNode({ data }) {
 function RouterNode({ data }) {
   const powering = (data.activeCount || 0) > 0;
   return (
-    <div
+      <div
       className={`relative z-[1] flex items-center justify-center px-5 py-3 rounded-xl border-2 min-w-[130px] ${
         powering
           ? "topology-router-core border-yellow-300 bg-gradient-to-br from-primary/30 via-yellow-400/20 to-cyan-400/25"
           : "border-primary bg-primary/5 shadow-md"
       }`}
     >
+      {powering && <span aria-hidden className={styles.routerAura} />}
       <Handle type="source" position={Position.Top} id="top" className="!bg-transparent !border-0 !w-0 !h-0" />
       <Handle type="source" position={Position.Bottom} id="bottom" className="!bg-transparent !border-0 !w-0 !h-0" />
       <Handle type="source" position={Position.Left} id="left" className="!bg-transparent !border-0 !w-0 !h-0" />
@@ -173,8 +191,9 @@ function TopologyEdge({
     targetPosition,
   });
   const active = !!data?.active;
+  const reduceMotion = !!data?.reduceMotion;
   const stroke = style.stroke || "var(--color-border)";
-  const filterId = `topo-electric-${id}`;
+  const gradientId = `topology-gradient-${id}`;
 
   if (!active) {
     return <BaseEdge id={id} path={edgePath} style={{ ...style, stroke }} />;
@@ -183,82 +202,82 @@ function TopologyEdge({
   return (
     <g className="topology-edge-electric">
       <defs>
-        <filter id={filterId} x="-40%" y="-40%" width="180%" height="180%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="2" result="noise">
-            <animate attributeName="baseFrequency" values="0.8;1.4;0.8" dur="0.25s" repeatCount="indefinite" />
-          </feTurbulence>
-          <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.5" xChannelSelector="R" yChannelSelector="G" />
-        </filter>
+        <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#22d3ee" />
+          <stop offset="55%" stopColor="#fbbf24" />
+          <stop offset="100%" stopColor="#22d3ee" />
+        </linearGradient>
       </defs>
-      {/* Outer electric halo */}
+      {/* Outer glow */}
       <path
         d={edgePath}
         fill="none"
-        stroke="#22d3ee"
+        stroke={`url(#${gradientId})`}
         strokeWidth={10}
-        strokeOpacity={0.35}
+        strokeOpacity={0.32}
         strokeLinecap="round"
-        filter={`url(#${filterId})`}
-        className="topology-edge-halo"
+        className={reduceMotion ? undefined : "topology-edge-halo"}
       />
       {/* Mid plasma */}
       <path
         d={edgePath}
         fill="none"
-        stroke="#4ade80"
+        stroke={`url(#${gradientId})`}
         strokeWidth={5}
-        strokeOpacity={0.85}
+        strokeOpacity={0.9}
         strokeLinecap="round"
-        filter={`url(#${filterId})`}
-        className="topology-edge-plasma"
+        className={reduceMotion ? undefined : "topology-edge-plasma"}
       />
       {/* Hot white core */}
       <BaseEdge
         id={id}
         path={edgePath}
-        style={{ stroke: "#f8fafc", strokeWidth: 2.2, opacity: 1 }}
-        className="topology-edge-kame"
+        style={{ stroke: "#f8fafc", strokeWidth: 2.4, opacity: 1 }}
+        className={reduceMotion ? undefined : "topology-edge-kame"}
       />
-      {/* Energy orbs */}
-      {Array.from({ length: KAME_PARTICLE_COUNT }, (_, i) => (
-        <circle
-          key={`${id}-p-${i}`}
-          r={i % 2 === 0 ? 4 : 2.5}
-          fill={i % 3 === 0 ? "#fde047" : i % 3 === 1 ? "#67e8f9" : "#fff"}
-          opacity={0.95}
-          style={{ filter: "drop-shadow(0 0 4px #22d3ee)" }}
-        >
-          <animateMotion
-            dur={`${0.4 + i * 0.08}s`}
-            repeatCount="indefinite"
-            path={edgePath}
-            begin={`${i * 0.09}s`}
-          />
-        </circle>
-      ))}
-      {/* Electric sparks (short-lived blink along path) */}
-      {Array.from({ length: SPARK_COUNT }, (_, i) => (
-        <circle
-          key={`${id}-s-${i}`}
-          r={1.8}
-          fill="#e0f2fe"
-          opacity={0}
-        >
-          <animate
-            attributeName="opacity"
-            values="0;1;0;0;1;0"
-            dur={`${0.35 + (i % 3) * 0.1}s`}
-            begin={`${i * 0.07}s`}
-            repeatCount="indefinite"
-          />
-          <animateMotion
-            dur={`${0.28 + i * 0.05}s`}
-            repeatCount="indefinite"
-            path={edgePath}
-            begin={`${i * 0.11}s`}
-          />
-        </circle>
-      ))}
+      {!reduceMotion && (
+        <>
+          {/* Energy orbs */}
+          {Array.from({ length: KAME_PARTICLE_COUNT }, (_, i) => (
+            <circle
+              key={`${id}-p-${i}`}
+              r={i % 2 === 0 ? 4 : 2.5}
+              fill={i % 3 === 0 ? "#fde047" : i % 3 === 1 ? "#67e8f9" : "#fff"}
+              opacity={0.95}
+            >
+              <animateMotion
+                dur={`${0.4 + i * 0.08}s`}
+                repeatCount="indefinite"
+                path={edgePath}
+                begin={`${i * 0.09}s`}
+              />
+            </circle>
+          ))}
+          {/* Electric sparks */}
+          {Array.from({ length: SPARK_COUNT }, (_, i) => (
+            <circle
+              key={`${id}-s-${i}`}
+              r={1.8}
+              fill="#e0f2fe"
+              opacity={0}
+            >
+              <animate
+                attributeName="opacity"
+                values="0;1;0;0;1;0"
+                dur={`${0.35 + (i % 3) * 0.1}s`}
+                begin={`${i * 0.07}s`}
+                repeatCount="indefinite"
+              />
+              <animateMotion
+                dur={`${0.28 + i * 0.05}s`}
+                repeatCount="indefinite"
+                path={edgePath}
+                begin={`${i * 0.11}s`}
+              />
+            </circle>
+          ))}
+        </>
+      )}
     </g>
   );
 }
@@ -266,8 +285,33 @@ function TopologyEdge({
 const nodeTypes = { provider: ProviderNode, router: RouterNode };
 const edgeTypes = { topology: TopologyEdge };
 
+// Grace period before forcing a DOM re-measure of nodes xyflow lost track of.
+const REMEASURE_DELAY_MS = 250;
+
+// Ids of rendered nodes that xyflow has no handle bounds for (= not measured).
+const unmeasuredNodeIds = (s) => {
+  const ids = [];
+  s.nodeLookup.forEach((n) => {
+    if (!n.hidden && !n.internals.handleBounds) ids.push(n.id);
+  });
+  return ids.join(",");
+};
+
+// Safety net: if xyflow drops node measurements after ResizeObserver already
+// reported the current size, force a DOM re-measure so nodes/edges stay visible.
+function MeasurementGuard() {
+  const missing = useStore(unmeasuredNodeIds);
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    if (!missing) return undefined;
+    const id = setTimeout(() => updateNodeInternals(missing.split(",")), REMEASURE_DELAY_MS);
+    return () => clearTimeout(id);
+  }, [missing, updateNodeInternals]);
+  return null;
+}
+
 // Place N nodes evenly along an ellipse around the router center.
-function buildLayout(providers, activeSet, lastSet, errorSet) {
+function buildLayout(providers, activeSet, lastSet, errorSet, reduceMotion = false) {
   const nodeW = 180;
   const nodeH = 30;
   const routerW = 120;
@@ -354,7 +398,7 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
       targetHandle,
       // Built-in animated uses stroke-dasharray (CPU-heavy); use particle beam instead
       animated: false,
-      data: { active },
+      data: { active, reduceMotion },
       style: edgeStyle(active, last, error),
     });
   });
@@ -418,9 +462,33 @@ export default function ProviderTopology({ providers = EMPTY_PROVIDERS, activeRe
     setActiveSet(filtered);
   }, [rawActiveSet, tick, firstSeen]);
 
-  const { nodes, edges } = useMemo(
-    () => buildLayout(providers, activeSet, lastSet, errorSet),
-    [providers, activeSet, lastSet, errorSet]
+  const reduceMotion = usePrefersReducedMotion();
+  const { nodes: layoutNodes, edges } = useMemo(
+    () => buildLayout(providers, activeSet, lastSet, errorSet, reduceMotion),
+    [providers, activeSet, lastSet, errorSet, reduceMotion]
+  );
+
+  // Persist xyflow's reported node measurements across layout rebuilds so
+  // nodes stay measured, edges remain drawn, and fitView sees every node.
+  const [measuredById, setMeasuredById] = useState({});
+  const onNodesChange = useCallback((changes) => {
+    const updates = {};
+    let any = false;
+    for (const c of changes) {
+      if (c.type === "dimensions" && c.dimensions?.width > 0 && c.dimensions?.height > 0) {
+        updates[c.id] = { width: c.dimensions.width, height: c.dimensions.height };
+        any = true;
+      }
+    }
+    if (!any) return;
+    setMeasuredById((prev) => {
+      const changed = Object.entries(updates).some(([id, d]) => prev[id]?.width !== d.width || prev[id]?.height !== d.height);
+      return changed ? { ...prev, ...updates } : prev;
+    });
+  }, []);
+  const nodes = useMemo(
+    () => layoutNodes.map((n) => (measuredById[n.id] ? { ...n, measured: measuredById[n.id] } : n)),
+    [layoutNodes, measuredById]
   );
 
   // Stable key — only remount when provider list changes
@@ -436,15 +504,22 @@ export default function ProviderTopology({ providers = EMPTY_PROVIDERS, activeRe
     setTimeout(() => instance.fitView(FIT_VIEW_OPTS), 50);
   }, []);
 
-  // Re-fit on container resize
+  // Re-fit on container resize (debounced to avoid thrashing during window drag)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    let timer;
     const ro = new ResizeObserver(() => {
-      if (rfInstance.current) rfInstance.current.fitView(FIT_VIEW_OPTS);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (rfInstance.current) rfInstance.current.fitView(FIT_VIEW_OPTS);
+      }, 120);
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      clearTimeout(timer);
+      ro.disconnect();
+    };
   }, []);
 
   // Re-fit when node count/layout changes
@@ -466,6 +541,7 @@ export default function ProviderTopology({ providers = EMPTY_PROVIDERS, activeRe
           key={providersKey}
           nodes={nodes}
           edges={edges}
+          onNodesChange={onNodesChange}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           fitView
@@ -484,6 +560,7 @@ export default function ProviderTopology({ providers = EMPTY_PROVIDERS, activeRe
           elementsSelectable={false}
         >
           <Controls showInteractive={false} className="react-flow-controls-custom" />
+          <MeasurementGuard />
         </ReactFlow>
       )}
     </div>

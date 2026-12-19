@@ -1716,7 +1716,7 @@ export default function ProviderDetailPage() {
                     onClick={handleRunOneByOneTest}
                     disabled={oneByOneRunning}
                   >
-                    {oneByOneRunning ? "Testing Connection One-by-One..." : "Test Connection One-by-One"}
+                    {oneByOneRunning ? "Testing One-by-One..." : "Test One-by-One"}
                   </Button>
                   {oneByOneRunning && (
                     <Button
@@ -1732,15 +1732,15 @@ export default function ProviderDetailPage() {
                 </>
               )}
               {/* Round Robin toggle */}
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-text-muted font-medium">Round Robin</span>
+              <div className="flex h-9 flex-wrap items-center gap-2">
+                <span className="text-[11px] text-text-muted font-medium">Round Robin</span>
                 <Toggle
                   checked={providerStrategy === "round-robin"}
                   onChange={handleRoundRobinToggle}
                 />
                 {providerStrategy === "round-robin" && (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-text-muted">Sticky:</span>
+                    <span className="text-[11px] text-text-muted">Sticky:</span>
                     <input
                       type="number"
                       min={1}

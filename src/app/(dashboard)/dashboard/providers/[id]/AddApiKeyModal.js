@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Badge, Input, Modal, Select } from "@/shared/components";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
-import { planBulkAdd } from "@/shared/utils/bulkAdd";
+import { nextConnectionName, planBulkAdd } from "@/shared/utils/bulkAdd";
 
 const BULK_PLACEHOLDER = `name1|sk-key1\nname2|sk-key2\nsk-key-only-auto-named`;
 
@@ -63,6 +63,18 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const [mode, setMode] = useState("single"); // "single" | "bulk"
   const [bulkText, setBulkText] = useState("");
   const [bulkResult, setBulkResult] = useState(null); // { success, failed }
+
+  // Prefill the connection name as "<provider> <n>" using the indexes already
+  // taken. existingNames arrives as a new array every render, so depend on a
+  // stable key to avoid resetting what the user is typing.
+  const existingNamesKey = (existingNames || []).join("\n");
+  useEffect(() => {
+    if (!isOpen) return;
+    const names = existingNamesKey ? existingNamesKey.split("\n") : [];
+    // Reset to the suggested name whenever the dialog opens.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFormData((prev) => ({ ...prev, name: nextConnectionName(providerName || provider, names) }));
+  }, [isOpen, providerName, provider, existingNamesKey]);
 
   const buildProviderSpecificData = () => {
     if (isOllamaLocal && formData.ollamaHostUrl.trim()) {
@@ -255,7 +267,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               placeholder="http://localhost:11434"
               className="flex-1"
             />
-            <div className="pt-6">
+            <div className="pt-7">
               <Button onClick={handleValidate} disabled={validating || saving} variant="secondary">
                 {validating ? "Checking..." : "Check"}
               </Button>
@@ -272,7 +284,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               placeholder={credentialPlaceholder}
               className="flex-1"
             />
-            <div className="pt-6">
+            <div className="pt-7">
               <Button onClick={handleValidate} disabled={!apiKeySatisfied() || validating || saving} variant="secondary">
                 {validating ? "Checking..." : "Check"}
               </Button>

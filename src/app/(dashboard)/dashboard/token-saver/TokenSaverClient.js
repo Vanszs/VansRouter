@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { Card, Button, Input, Modal, Toggle, ConfirmModal } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
-import { getCurrentLocale, onLocaleChange } from "@/i18n/runtime";
+import { getCurrentLocale, onLocaleChange, translate } from "@/i18n/runtime";
 import { useHeadroom } from "./useHeadroom";
 import { usePxpipe } from "./usePxpipe";
 import TokenSaverSettings from "./TokenSaverSettings";
@@ -164,7 +164,7 @@ export default function TokenSaverClient() {
     if (pendingExtras.length === 0) return;
     if (pendingExtras.includes("ml")) {
       setExtrasConfirm({
-        title: "Install [ml]",
+        title: `${translate("Install")} [ml]`,
         message: "[ml] downloads ~1 GB (torch + huggingface-hub). Continue?",
         confirmText: "Install",
         variant: "primary",
@@ -177,8 +177,8 @@ export default function TokenSaverClient() {
 
   const handleRemoveExtra = (extra) => {
     setExtrasConfirm({
-      title: `Remove [${extra}]`,
-      message: `Remove [${extra}] and its packages?`,
+      title: `${translate("Remove")} [${extra}]`,
+      message: `${translate("Remove")} [${extra}] ${translate("and its packages?")}`,
       confirmText: "Remove",
       variant: "danger",
       onConfirm: () => removeExtraConfirmed(extra),
