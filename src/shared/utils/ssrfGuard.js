@@ -155,18 +155,46 @@ export async function guardedFetch(rawUrl, options = {}, { maxRedirects = 5 } = 
     }
     const nextUrl = new URL(location, currentUrl).toString();
     res.body?.cancel?.().catch(() => {});
-    if (new URL(nextUrl).origin !== new URL(currentUrl).origin && currentOptions.headers) {
-      const headers = new Headers(currentOptions.headers);
-      headers.delete("authorization");
-      headers.delete("proxy-authorization");
-      headers.delete("x-api-key");
-      headers.delete("cookie");
-      currentOptions = { ...currentOptions, headers };
-    }
+    currentOptions = nextRedirectOptions(currentUrl, nextUrl, res.status, currentOptions);
     currentUrl = nextUrl;
   }
 }
 
+
+const SENSITIVE_REDIRECT_HEADERS = [
+  "authorization",
+  "proxy-authorization",
+  "x-api-key",
+  "cookie",
+  "x-subscription-token",
+];
+
+function nextRedirectOptions(currentUrl, nextUrl, status, options) {
+  let next = options;
+  const crossOrigin = new URL(nextUrl).origin !== new URL(currentUrl).origin;
+  const headers = next.headers ? new Headers(next.headers) : null;
+  let headersChanged = false;
+  if (crossOrigin && headers) {
+    for (const h of SENSITIVE_REDIRECT_HEADERS) {
+      if (headers.has(h)) {
+        headers.delete(h);
+        headersChanged = true;
+      }
+    }
+  }
+  const method = String(next.method || "GET").toUpperCase();
+  if ((status === 301 || status === 302 || status === 303) && method === "POST") {
+    if (headers) {
+      if (headers.has("content-length")) { headers.delete("content-length"); headersChanged = true; }
+      if (headers.has("content-type")) { headers.delete("content-type"); headersChanged = true; }
+    }
+    const { body: _body, ...rest } = next;
+    next = { ...rest, method: "GET", ...(headersChanged ? { headers } : {}) };
+  } else if (headersChanged) {
+    next = { ...next, headers };
+  }
+  return next;
+}
 
 function isTrustedOrigin(rawUrl, trustedOrigins) {
   if (!trustedOrigins.length) return false;
@@ -196,12 +224,7 @@ export async function fetchPublic(url, init = {}, { maxRedirects = 5, trustedOri
     const nextUrl = new URL(location, currentUrl).toString();
     res.body?.cancel?.().catch(() => {});
     await assertAllowed(nextUrl);
-    if (new URL(nextUrl).origin !== new URL(currentUrl).origin && currentInit.headers) {
-      const headers = new Headers(currentInit.headers);
-      headers.delete("authorization");
-      headers.delete("proxy-authorization");
-      currentInit = { ...currentInit, headers };
-    }
+    currentInit = nextRedirectOptions(currentUrl, nextUrl, res.status, currentInit);
     currentUrl = nextUrl;
   }
 }

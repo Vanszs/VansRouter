@@ -230,6 +230,11 @@ export function createCallbackProxy({ provider, port, timeoutMs = CALLBACK_PROXY
 
         // Mode A: server-side exchange
         if (session) {
+          if (session.status !== "pending") {
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            res.end(renderResultPage(session.status === "done", session.status === "done" ? "You can close this window." : (session.error || "Callback already processed.")));
+            return;
+          }
           try {
             if (errorParam) {
               throw new Error(url.searchParams.get("error_description") || errorParam);

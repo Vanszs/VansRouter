@@ -242,26 +242,22 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         // Pass extraData for Kiro (contains _clientId, _clientSecret) and
         // Qoder (contains _qoderMachineId / _qoderNonce — needed so mapTokens
         // can persist the machine id alongside the token).
-        const extraData = provider === "kiro"
+        const DEVICE_CODE_EXTRA_KEYS = {
+          kiro: ["_clientId", "_clientSecret", "_region", "_authMethod", "_startUrl"],
+          qoder: ["_qoderNonce", "_qoderMachineId"],
+          kimi: ["_kimiDeviceId"],
+          "kimi-coding": ["_kimiDeviceId"],
+          glm: ["_zcodePollToken"],
+          "minimax-code": ["_minimaxPollByUser"],
+          "minimax-code-global": ["_minimaxPollByUser"],
+          "opendesign-go": ["_deviceSecret"],
+        };
+        const extraKeys = DEVICE_CODE_EXTRA_KEYS[provider];
+        const extraData = extraKeys
           ? {
-              _clientId: data._clientId,
-              _clientSecret: data._clientSecret,
-              _region: data._region,
-              _authMethod: data._authMethod,
-              _startUrl: data._startUrl,
+              ...Object.fromEntries(extraKeys.map((k) => [k, data[k]])),
+              ...(provider === "qoder" ? { _qoderVerifier: data.codeVerifier } : {}),
             }
-          : provider === "qoder"
-          ? {
-              _qoderNonce: data._qoderNonce,
-              _qoderMachineId: data._qoderMachineId,
-              _qoderVerifier: data.codeVerifier,
-            }
-          : (provider === "kimi" || provider === "kimi-coding")
-          ? { _kimiDeviceId: data._kimiDeviceId }
-          : provider === "glm"
-          ? { _zcodePollToken: data._zcodePollToken }
-          : (provider === "minimax-code" || provider === "minimax-code-global")
-          ? { _minimaxPollByUser: data._minimaxPollByUser }
           : null;
         startPolling(
           // MiniMax's device-code variant returns no device_code: the token
@@ -315,6 +311,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           proxyUrl.searchParams.set("state", data.state);
           proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
           proxyUrl.searchParams.set("redirect_uri", redirectUri);
+          if (data.nonce) proxyUrl.searchParams.set("nonce", data.nonce);
           const proxyRes = await fetch(proxyUrl.toString());
           const proxyData = await proxyRes.json();
           if (flowId !== flowIdRef.current || !openedRef.current) return;

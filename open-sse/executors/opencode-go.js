@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { baseModelId, normalizeOpencodeReasoning } from "../utils/opencodeIdentity.js";
 import { FORMATS } from "../translator/formats.js";
+import { refreshOpencodeToken } from "../services/tokenRefresh.js";
 
 // Legacy model routing remains for callers that do not provide runtimeTransport.
 const MESSAGES_FORMAT_MODELS = new Set([
@@ -130,6 +131,11 @@ export class OpenCodeGoExecutor extends BaseExecutor {
 
     if (stream) headers["Accept"] = "text/event-stream";
     return headers;
+  }
+
+  async refreshCredentials(credentials, log) {
+    if (!credentials?.refreshToken) return null;
+    return refreshOpencodeToken(credentials.refreshToken, log);
   }
 
   transformRequest(model, body, stream, credentials) {

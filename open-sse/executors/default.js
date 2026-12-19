@@ -14,7 +14,7 @@ import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { getKimchiUserAgent } from "../utils/kimchiUserAgent.js";
 import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
-import { refreshCodebuddyToken } from "../services/tokenRefresh/providers/index.js";
+import { refreshCodebuddyToken, refreshNousToken, refreshXaiToken, refreshAccessToken } from "../services/tokenRefresh/providers/index.js";
 
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
@@ -438,7 +438,10 @@ export class DefaultExecutor extends BaseExecutor {
       // token and the connection stayed broken until re-auth. Manual token paste
       // has no refresh token, so this no-ops there (guarded above).
       "codebuddy-cn": () => refreshCodebuddyToken(credentials.refreshToken, log, "codebuddy-cn"),
-      "codebuddy-intl": () => refreshCodebuddyToken(credentials.refreshToken, log, "codebuddy-intl")
+      "codebuddy-intl": () => refreshCodebuddyToken(credentials.refreshToken, log, "codebuddy-intl"),
+      nous: () => refreshNousToken(credentials.refreshToken, log),
+      xai: () => refreshXaiToken(credentials.refreshToken, log),
+      gitlab: () => refreshAccessToken("gitlab", credentials.refreshToken, credentials, log)
     };
 
     const refresher = refreshers[this.provider];

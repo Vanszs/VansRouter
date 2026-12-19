@@ -286,4 +286,59 @@ describe("P1: opencode registry, qoder-cn usage, vertex SA refresh, authQuery en
     expect(src).toContain("clinepass:");
     expect(src).toContain("zed:");
   });
+
+  it("probeRegistryProvider rejects blank/public opencode-zen keys and handles agentrouter", async () => {
+    const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+    expect(await probeRegistryProvider("opencode-zen", "public", { fetchFn })).toEqual({ valid: false, error: "Invalid API key" });
+    expect(await probeRegistryProvider("opencode-zen", "   ", { fetchFn })).toEqual({ valid: false, error: "Invalid API key" });
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    const fetch401 = vi.fn(async () => new Response("{}", { status: 401 }));
+    expect(await probeRegistryProvider("agentrouter", "sk-bad", { fetchFn: fetch401 })).toEqual({ valid: false, error: "Invalid API key" });
+    expect(fetch401).toHaveBeenCalledTimes(1);
+    expect(String(fetch401.mock.calls[0][0])).toContain("agentrouter.org");
+  });
+
+  it("OpenCodeExecutor, OpenCodeGoExecutor, and DefaultExecutor wire refreshCredentials", async () => {
+    const { OpenCodeExecutor } = await import("../../open-sse/executors/opencode.js");
+    const { OpenCodeGoExecutor } = await import("../../open-sse/executors/opencode-go.js");
+    const { DefaultExecutor } = await import("../../open-sse/executors/default.js");
+
+    const freeExec = new OpenCodeExecutor("opencode");
+    expect(await freeExec.refreshCredentials({ refreshToken: "rt-1" })).toBeNull();
+
+    const origFetch = global.fetch;
+    global.fetch = vi.fn(async () => new Response(JSON.stringify({ access_token: "at-oc", refresh_token: "rt-oc2", expires_in: 3600 }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    try {
+      const zenExec = new OpenCodeExecutor("opencode-zen");
+      expect((await zenExec.refreshCredentials({ refreshToken: "rt-zen" }))?.accessToken).toBe("at-oc");
+      const goExec = new OpenCodeGoExecutor();
+      expect((await goExec.refreshCredentials({ refreshToken: "rt-go" }))?.accessToken).toBe("at-oc");
+    } finally {
+      global.fetch = origFetch;
+    }
+
+    const defaultSrc = fs.readFileSync("open-sse/executors/default.js", "utf8");
+    expect(defaultSrc).toContain("nous: () => refreshNousToken");
+    expect(defaultSrc).toContain("xai: () => refreshXaiToken");
+    expect(defaultSrc).toContain('gitlab: () => refreshAccessToken("gitlab"');
+  });
+
+  it("resolveMiniMaxModels routes minimax-cn to api.minimaxi.com", async () => {
+    const { resolveMiniMaxModels } = await import("../../open-sse/services/minimaxModels.js");
+    const urls = [];
+    const res = await resolveMiniMaxModels({ apiKey: "mm-cn-key" }, async (url) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ data: [{ id: "MiniMax-CN-Test", display_name: "CN Test" }] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }, "minimax-cn");
+    expect(urls.length).toBe(2);
+    expect(urls.every((u) => u.startsWith("https://api.minimaxi.com/"))).toBe(true);
+    expect(res?.models?.some((m) => m.id === "MiniMax-CN-Test")).toBe(true);
+  });
 });

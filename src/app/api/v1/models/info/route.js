@@ -2,6 +2,7 @@ import { PROVIDER_MODELS } from "open-sse/config/providerModels.js";
 import { AI_PROVIDERS, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getModelKind } from "@/shared/constants/models";
 import { EXA_SEARCH_PARAMETER_SCHEMA } from "open-sse/handlers/search/exa.js";
+import { authorizeModalityRequest, isKindAllowed, isProviderAllowed } from "@/sse/services/auth.js";
 
 const KIND_ENDPOINT = {
   llm: "/v1/chat/completions",
@@ -93,21 +94,33 @@ export async function OPTIONS() {
 
 // GET /v1/models/info?id={alias}/{modelId} — metadata for a single model
 export async function GET(request) {
+  const corsHeaders = { "Access-Control-Allow-Origin": "*" };
+  const auth = await authorizeModalityRequest(request, { allowInternal: true, corsHeaders });
+  if (auth.error) return auth.error;
+
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   const kind = searchParams.get("kind");
   if (!id) {
     return Response.json(
       { error: { message: "Missing required query param: id (e.g. ?id=openai/dall-e-3)", type: "invalid_request_error" } },
-      { status: 400, headers: { "Access-Control-Allow-Origin": "*" } },
+      { status: 400, headers: corsHeaders },
     );
   }
   const info = lookup(id, kind);
   if (!info) {
     return Response.json(
       { error: { message: `Model not found: ${id}`, type: "not_found" } },
-      { status: 404, headers: { "Access-Control-Allow-Origin": "*" } },
+      { status: 404, headers: corsHeaders },
     );
   }
-  return Response.json(info, { headers: { "Access-Control-Allow-Origin": "*" } });
+  if (auth.apiKeyInfo) {
+    if (!isKindAllowed(auth.apiKeyInfo, info.kind) || !(await isProviderAllowed(auth.apiKeyInfo, info.owned_by))) {
+      return Response.json(
+        { error: { message: `Model not found: ${id}`, type: "not_found" } },
+        { status: 404, headers: corsHeaders },
+      );
+    }
+  }
+  return Response.json(info, { headers: corsHeaders });
 }

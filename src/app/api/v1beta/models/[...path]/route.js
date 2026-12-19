@@ -1,11 +1,15 @@
 import { handleChat } from "@/sse/handlers/chat.js";
 import { readBoundedJson } from "@/sse/utils/boundedBody.js";
 import {
+  checkKeyLimits,
   clearAccountError,
   getProviderCredentials,
+  isKindAllowed,
+  isProviderAllowed,
   isValidApiKey,
   markAccountUnavailable,
 } from "@/sse/services/auth.js";
+import { isModelAllowed } from "@/sse/services/allowedModels.js";
 import { getSettings } from "@/lib/localDb";
 import { PROVIDER_MODELS } from "@/shared/constants/models";
 import { GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS } from "open-sse/config/runtimeConfig.js";
@@ -179,7 +183,7 @@ function buildGeminiNativeUrl(requestUrl, model, action) {
   return upstreamUrl.toString();
 }
 
-async function validateGeminiNativeClientKey(request) {
+async function validateGeminiNativeClientKey(request, modelId) {
   const settings = await getSettings();
   if (!settings.requireApiKey) return null;
 
@@ -188,9 +192,22 @@ async function validateGeminiNativeClientKey(request) {
     return Response.json({ error: { message: "Missing API key" } }, { status: 401 });
   }
 
-  const valid = await isValidApiKey(apiKey);
-  if (!valid) {
+  const apiKeyInfo = await isValidApiKey(apiKey);
+  if (!apiKeyInfo) {
     return Response.json({ error: { message: "Invalid API key" } }, { status: 401 });
+  }
+
+  const limitDenied = await checkKeyLimits(apiKeyInfo);
+  if (limitDenied) return limitDenied;
+
+  if (!isKindAllowed(apiKeyInfo, "tts")) {
+    return Response.json({ error: { message: "tts requests are not allowed for this API key" } }, { status: 403 });
+  }
+  if (!(await isProviderAllowed(apiKeyInfo, "gemini"))) {
+    return Response.json({ error: { message: "Provider gemini is not allowed for this API key" } }, { status: 403 });
+  }
+  if (modelId && !(await isModelAllowed(`gemini/${modelId}`, apiKeyInfo))) {
+    return Response.json({ error: { message: `Model gemini/${modelId} is not allowed for this API key` } }, { status: 403 });
   }
 
   return null;
@@ -238,10 +255,10 @@ function getSafeGeminiNativeErrorText(error) {
 }
 
 async function forwardGeminiNativeRequest(request, body, model, action) {
-  const authError = await validateGeminiNativeClientKey(request);
+  const modelId = normalizeGeminiNativeModel(model);
+  const authError = await validateGeminiNativeClientKey(request, modelId);
   if (authError) return authError;
 
-  const modelId = normalizeGeminiNativeModel(model);
   if (!GEMINI_NATIVE_MODEL_PATTERN.test(modelId)) {
     return Response.json({ error: { message: "Invalid model" } }, { status: 400 });
   }
