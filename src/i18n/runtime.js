@@ -11,16 +11,16 @@ const translationLoads = new Map();
 let observer = null;
 let initializedLocale = null;
 let initPromise = null;
+let reloadSeq = 0;
 
-// Load translation map once per locale
-async function loadTranslations(locale) {
+// Fetch and cache translation map once per locale.
+// Returns { map, ok } without mutating global translationMap so callers can guard against stale responses.
+async function fetchTranslations(locale) {
   if (locale === "en") {
-    translationMap = {};
-    return;
+    return { map: {}, ok: true };
   }
   if (translationCache.has(locale)) {
-    translationMap = translationCache.get(locale);
-    return;
+    return { map: translationCache.get(locale), ok: true };
   }
 
   let pending = translationLoads.get(locale);
@@ -41,10 +41,10 @@ async function loadTranslations(locale) {
   }
 
   try {
-    translationMap = await pending;
+    return { map: await pending, ok: true };
   } catch (err) {
     console.error("Failed to load translations:", err);
-    translationMap = {};
+    return { map: {}, ok: false };
   }
 }
 
@@ -52,9 +52,10 @@ async function loadTranslations(locale) {
 // and accessible labels.
 export const TRANSLATABLE_ATTRIBUTES = ["placeholder", "title", "aria-label", "alt"];
 
-// Source values live on the element itself (a symbol prop React leaves alone),
+// Source values live on the element itself (symbol props React leaves alone),
 // so a locale switch can restore them before translating again.
 const ATTRIBUTE_STATE = Symbol("i18nAttributeOriginals");
+const ATTRIBUTE_LAST_TRANSLATED = Symbol("i18nAttributeLastTranslated");
 
 // Translate text - exported for use in components
 export function translate(text) {
@@ -81,15 +82,17 @@ function processAttribute(element, name) {
   if (!current || !current.trim()) return;
 
   const state = element[ATTRIBUTE_STATE] || (element[ATTRIBUTE_STATE] = {});
+  const lastTranslatedState = element[ATTRIBUTE_LAST_TRANSLATED] || (element[ATTRIBUTE_LAST_TRANSLATED] = {});
 
   const original = state[name];
-  const isOurTranslation = original != null && current === translate(original);
+  const isOurTranslation = lastTranslatedState[name] != null && current === lastTranslatedState[name];
   if (original == null || (current !== original && !isOurTranslation)) {
     state[name] = current;
   }
 
   const translated = translate(state[name]);
   if (translated !== current) element.setAttribute(name, translated);
+  lastTranslatedState[name] = translated;
 }
 
 // Put every translated attribute back to its source text before reloading.
@@ -98,9 +101,13 @@ function restoreAttributes() {
   const selector = TRANSLATABLE_ATTRIBUTES.map((attr) => `[${attr}]`).join(",");
   document.querySelectorAll(selector).forEach((el) => {
     const state = el[ATTRIBUTE_STATE];
+    const lastTranslatedState = el[ATTRIBUTE_LAST_TRANSLATED];
     if (!state) return;
     TRANSLATABLE_ATTRIBUTES.forEach((attr) => {
-      if (state[attr] != null) el.setAttribute(attr, state[attr]);
+      if (state[attr] != null) {
+        el.setAttribute(attr, state[attr]);
+        if (lastTranslatedState) delete lastTranslatedState[attr];
+      }
     });
   });
 }
@@ -138,7 +145,7 @@ function processTextNode(node) {
 
   // Skip elements that don't allow text nodes or icon font ligature containers
   const skipTags = [
-    "script", "style", "code", "pre",
+    "script", "style", "code", "pre", "textarea",
     "colgroup", "table", "thead", "tbody", "tfoot", "tr",
     "select", "datalist", "optgroup",
   ];
@@ -240,12 +247,23 @@ export function initRuntimeI18n() {
   if (typeof window === "undefined") return Promise.resolve();
   if (initPromise) return initPromise;
 
+  const seq = ++reloadSeq;
   initPromise = (async () => {
-    currentLocale = getPreferredLocale();
-    initializedLocale = currentLocale;
-    if (currentLocale === "en") return;
+    const nextLocale = getPreferredLocale();
+    if (nextLocale === "en") {
+      if (seq !== reloadSeq) return;
+      currentLocale = "en";
+      initializedLocale = "en";
+      translationMap = {};
+      return;
+    }
 
-    await loadTranslations(currentLocale);
+    const { map, ok } = await fetchTranslations(nextLocale);
+    if (seq !== reloadSeq) return;
+    currentLocale = nextLocale;
+    initializedLocale = ok ? nextLocale : null;
+    translationMap = map;
+    if (!ok) return;
     processElement(document.body);
     startObserver();
   })().finally(() => {
@@ -254,19 +272,23 @@ export function initRuntimeI18n() {
   return initPromise;
 }
 
-// Reload only when the locale preference actually changes.
+// Reload only when the locale preference actually changes (or a previous load failed).
 export async function reloadTranslations() {
   if (typeof window === "undefined") return;
   const nextLocale = getPreferredLocale();
   if (nextLocale === currentLocale && nextLocale === initializedLocale) return;
 
+  const seq = ++reloadSeq;
+  const { map, ok } = await fetchTranslations(nextLocale);
+  if (seq !== reloadSeq) return;
+
   currentLocale = nextLocale;
-  initializedLocale = nextLocale;
-  await loadTranslations(currentLocale);
+  initializedLocale = ok ? nextLocale : null;
+  translationMap = map;
   reloadCallbacks.forEach((callback) => callback());
 
   stopObserver();
   restoreAttributes();
   processElement(document.body);
-  if (currentLocale !== "en") startObserver();
+  if (currentLocale !== "en" && ok) startObserver();
 }

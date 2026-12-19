@@ -14,7 +14,8 @@ export default function ProviderIcon({
 }) {
   const providerName = providerId || (src ? String(src).match(/^\/providers\/([^/.]+)/i)?.[1] : null);
   const effectiveSrc = providerName ? getProviderIconSrc(providerName) : src;
-  const [errored, setErrored] = useState(false);
+  const [failedSrc, setFailedSrc] = useState(null);
+  const errored = effectiveSrc != null && failedSrc === effectiveSrc;
 
   if (providerName === "a6api" || providerName === "a6api-cli") {
     return (
@@ -68,7 +69,7 @@ export default function ProviderIcon({
       decoding="async"
       onError={() => {
         if (providerName) markProviderIconMissing(providerName);
-        setErrored(true);
+        setFailedSrc(effectiveSrc);
       }}
     />
   );

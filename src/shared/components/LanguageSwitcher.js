@@ -91,10 +91,10 @@ export default function LanguageSwitcher({ className = "", isOpen: controlledOpe
     if (nextLocale === locale || isPending) return;
 
     setIsPending(true);
-    setIsOpen(false);
     try {
       await savePreferredLocale(nextLocale);
-
+      // Close after saving so callers like HeaderLanguage read the updated locale.
+      setIsOpen(false);
       // Reload translations without full page reload
       await reloadTranslations();
       setLocale(nextLocale);

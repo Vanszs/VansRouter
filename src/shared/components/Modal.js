@@ -37,12 +37,10 @@ export default function Modal({
     if (!isOpen) return;
     scrollLockCount += 1;
     document.body.style.overflow = "hidden";
-    document.documentElement.classList.add("lg-scroll-locked");
     return () => {
       scrollLockCount = Math.max(0, scrollLockCount - 1);
       if (scrollLockCount === 0) {
         document.body.style.overflow = "";
-        document.documentElement.classList.remove("lg-scroll-locked");
       }
     };
   }, [isOpen]);

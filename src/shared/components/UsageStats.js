@@ -630,6 +630,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         </div>
         {loading ? tableSkeleton : activeTableConfig && (
           <UsageTable
+            key={tableView}
             title=""
             columns={activeTableConfig.columns}
             groupedData={activeTableConfig.groupedData}

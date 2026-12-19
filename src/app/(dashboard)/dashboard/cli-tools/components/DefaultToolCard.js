@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Card, ModelSelectModal } from "@/shared/components";
+import ProviderIcon from "@/shared/components/ProviderIcon";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import Image from "next/image";
 import ApiKeySelect from "./ApiKeySelect";
@@ -26,14 +27,12 @@ function ToolIcon({ tool, toolId }) {
     return <span className="material-symbols-outlined text-xl" style={{ color: tool.color }}>{tool.icon}</span>;
   }
   return (
-    <Image
-      src={`/providers/${toolId}.webp`}
+    <ProviderIcon
+      providerId={toolId}
       alt={tool.name}
-      width={32}
-      height={32}
+      size={32}
       className="size-8 object-contain rounded-lg"
-      sizes="32px"
-      onError={(e) => { e.target.style.display = "none"; }}
+      fallbackText={(tool.name || toolId || "?").slice(0, 2).toUpperCase()}
     />
   );
 }

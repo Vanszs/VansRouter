@@ -95,13 +95,20 @@ export default function UsageTable({
   renderSummaryCells: summaryCells,
   emptyMessage,
 }) {
-  const [expanded, setExpanded] = useState(() => {
+  const [expanded, setExpanded] = useState(() => new Set());
+  const [hydrated, setHydrated] = useState(false);
+
+  // Hydrate expanded state from localStorage after mount to avoid SSR mismatches
+  useEffect(() => {
     try {
-      const saved = typeof window !== "undefined" ? localStorage.getItem(storageKey) : null;
-      if (saved) return new Set(JSON.parse(saved));
-    } catch { /* ignore */ }
-    return new Set();
-  });
+      const saved = window.localStorage.getItem(storageKey);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time localStorage hydration after mount to avoid SSR mismatch.
+      setExpanded(saved ? new Set(JSON.parse(saved)) : new Set());
+    } catch {
+      setExpanded(new Set());
+    }
+    setHydrated(true);
+  }, [storageKey]);
 
   // Save expanded state to localStorage
   const toggleGroup = useCallback((groupKey) => {
@@ -113,12 +120,13 @@ export default function UsageTable({
   }, []);
 
   useEffect(() => {
+    if (!hydrated) return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify([...expanded]));
+      window.localStorage.setItem(storageKey, JSON.stringify([...expanded]));
     } catch (e) {
       console.error(`Failed to save ${storageKey}:`, e);
     }
-  }, [expanded, storageKey]);
+  }, [expanded, storageKey, hydrated]);
 
   const valueColumns = viewMode === "tokens" ? USAGE_VALUE_COLUMNS.tokens : USAGE_VALUE_COLUMNS.costs;
 

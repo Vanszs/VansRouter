@@ -117,4 +117,107 @@ describe("dashboard locale preference", () => {
     expect(labelNode.nodeValue).toBe("Settings");
     expect(counterNode.nodeValue).toBe("59");
   });
+
+  it("ignores stale responses during rapid locale switches and retries after HTTP failure", async () => {
+    vi.resetModules();
+    const pref = await import("../../src/i18n/preference.js");
+    const rt = await import("../../src/i18n/runtime.js");
+
+    let resolveSlow;
+    const slowPromise = new Promise((resolve) => { resolveSlow = resolve; });
+
+    // Switch 1: zh-CN (slow response)
+    fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "zh-CN" }));
+    fetch.mockReturnValueOnce(slowPromise);
+    await pref.savePreferredLocale("zh-CN");
+    const slowReload = rt.reloadTranslations();
+
+    // Switch 2: ja (fast response finishes first)
+    fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "ja" }));
+    fetch.mockResolvedValueOnce(Response.json({ Settings: "設定" }));
+    await pref.savePreferredLocale("ja");
+    await rt.reloadTranslations();
+
+    // Now the stale zh-CN response arrives; ja must win
+    resolveSlow(Response.json({ Settings: "设置" }));
+    await slowReload;
+
+    expect(rt.getCurrentLocale()).toBe("ja");
+    expect(rt.translate("Settings")).toBe("設定");
+
+    // HTTP failure allows retry on next reloadTranslations()
+    fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "ko" }));
+    fetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await pref.savePreferredLocale("ko");
+    await rt.reloadTranslations();
+    expect(rt.translate("Settings")).toBe("Settings");
+
+    fetch.mockResolvedValueOnce(Response.json({ Settings: "설정" }));
+    await rt.reloadTranslations();
+    expect(rt.getCurrentLocale()).toBe("ko");
+    expect(rt.translate("Settings")).toBe("설정");
+  });
+
+  it("tracks translated attributes via last-translated state and skips textarea text nodes", async () => {
+    vi.resetModules();
+    let observerCb = null;
+    vi.stubGlobal("MutationObserver", class {
+      constructor(cb) { observerCb = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    const pref = await import("../../src/i18n/preference.js");
+    const rt = await import("../../src/i18n/runtime.js");
+
+    const attrs = new Map([["placeholder", "Search"]]);
+    const inputEl = {
+      hasAttribute: (name) => attrs.has(name),
+      getAttribute: (name) => attrs.get(name) ?? null,
+      setAttribute: (name, value) => attrs.set(name, value),
+      parentElement: null,
+    };
+    const textareaText = {
+      nodeType: 3,
+      nodeValue: "Settings",
+      parentElement: { tagName: "TEXTAREA", hasAttribute: () => false, parentElement: null, classList: { contains: () => false } },
+    };
+    const spanText = {
+      nodeType: 3,
+      nodeValue: "Settings",
+      parentElement: { tagName: "SPAN", hasAttribute: () => false, parentElement: null, classList: { contains: () => false } },
+    };
+    const textNodes = [textareaText, spanText];
+    let idx = 0;
+    vi.stubGlobal("document", {
+      cookie: "",
+      body: {
+        querySelectorAll: () => [inputEl],
+      },
+      querySelectorAll: () => [inputEl],
+      createTreeWalker: () => ({ nextNode: () => textNodes[idx++] || null }),
+    });
+
+    fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "zh-CN" }));
+    fetch.mockResolvedValueOnce(Response.json({ Search: "搜索", Settings: "设置" }));
+    await pref.savePreferredLocale("zh-CN");
+    await rt.reloadTranslations();
+
+    expect(attrs.get("placeholder")).toBe("搜索");
+    expect(textareaText.nodeValue).toBe("Settings");
+    expect(spanText.nodeValue).toBe("设置");
+
+    // Simulate React overwriting placeholder with a brand-new dynamic string
+    attrs.set("placeholder", "Settings");
+    observerCb([{ type: "attributes", target: inputEl, attributeName: "placeholder" }]);
+    expect(attrs.get("placeholder")).toBe("设置");
+
+    // Switching back to English restores the updated source attribute value
+    idx = 0;
+    fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "en" }));
+    await pref.savePreferredLocale("en");
+    await rt.reloadTranslations();
+    expect(attrs.get("placeholder")).toBe("Settings");
+    expect(textareaText.nodeValue).toBe("Settings");
+    expect(spanText.nodeValue).toBe("Settings");
+  });
 });

@@ -4,6 +4,19 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Modal, Button, Input } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { DEVICE_CODE_OAUTH_PROVIDERS } from "@/shared/constants/oauthProviders";
+import { CHATGPT_FIXED_PORT } from "open-sse/config/chatgpt.js";
+
+const FIXED_PORT_PROXIES = {
+  codex: { port: 1455, path: "/auth/callback", host: "localhost" },
+  chatgpt: { port: CHATGPT_FIXED_PORT, path: "/auth/callback", host: "localhost" },
+  xai: { port: 56121, path: "/callback", host: "127.0.0.1" },
+};
+
+function stopFixedPortProxy(provider) {
+  if (FIXED_PORT_PROXIES[provider]) {
+    fetch(`/api/oauth/${provider}/stop-proxy`).catch(() => {});
+  }
+}
 
 /**
  * OAuth Modal Component
@@ -23,23 +36,42 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   const openedRef = useRef(false);
   const { copied, copy } = useCopyToClipboard();
 
-  // State for client-only values to avoid hydration mismatch
-  const [isLocalhost, setIsLocalhost] = useState(() => {
-    if (typeof window !== "undefined")
-      return window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-    return false;
-  });
-  const [placeholderUrl, setPlaceholderUrl] = useState(() => {
-    if (typeof window !== "undefined") return `${window.location.origin}/callback?code=...`;
-    return "/callback?code=...";
-  });
+  // Client-only values hydrated after mount to avoid SSR mismatches
+  const [isLocalhost, setIsLocalhost] = useState(false);
+  const [placeholderUrl, setPlaceholderUrl] = useState("/callback?code=...");
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time client window.location hydration after mount.
+    setIsLocalhost(window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+    setPlaceholderUrl(`${window.location.origin}/callback?code=...`);
+  }, []);
   const callbackProcessedRef = useRef(false);
   const callbackProcessingRef = useRef(false);
   const flowIdRef = useRef(0);
+  const sleepTimerRef = useRef(null);
+  const sleepResolveRef = useRef(null);
   const onSuccessRef = useRef(onSuccess);
   useEffect(() => {
     onSuccessRef.current = onSuccess;
   });
+
+  const cancelSleep = useCallback(() => {
+    if (sleepTimerRef.current) {
+      clearTimeout(sleepTimerRef.current);
+      sleepTimerRef.current = null;
+    }
+    if (sleepResolveRef.current) {
+      const resolve = sleepResolveRef.current;
+      sleepResolveRef.current = null;
+      resolve();
+    }
+  }, []);
+
+  useEffect(() => () => {
+    flowIdRef.current += 1;
+    pollingAbortRef.current = true;
+    openedRef.current = false;
+    cancelSleep();
+  }, [cancelSleep]);
 
   // Define all useCallback hooks BEFORE the useEffects that reference them
 
@@ -117,9 +149,17 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
 
       // Delay between polls; re-check abort after waking
-      const sleepDone = await new Promise((r) => setTimeout(r, interval * 1000)).then(() => !pollingAbortRef.current);
+      cancelSleep();
+      await new Promise((resolve) => {
+        sleepResolveRef.current = resolve;
+        sleepTimerRef.current = setTimeout(() => {
+          sleepTimerRef.current = null;
+          sleepResolveRef.current = null;
+          resolve();
+        }, interval * 1000);
+      });
 
-      if (!sleepDone) {
+      if (pollingAbortRef.current || flowId !== flowIdRef.current || !openedRef.current) {
         console.log("[OAuthModal] Polling aborted after sleep");
         setPolling(false);
         return;
@@ -151,6 +191,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           interval = Math.min(interval + 5, 30);
         }
       } catch (err) {
+        if (flowId !== flowIdRef.current || !openedRef.current) return;
         setError(err.message);
         setStep("error");
         setPolling(false);
@@ -158,10 +199,11 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
     }
 
+    if (flowId !== flowIdRef.current || !openedRef.current) return;
     setError("Authorization timeout");
     setStep("error");
     setPolling(false);
-  }, [provider]);
+  }, [provider, cancelSleep]);
 
   // Start OAuth flow
   const startOAuthFlow = useCallback(async () => {
@@ -239,11 +281,10 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
       // Authorization code flow - build redirect URI (some providers require fixed ports)
       const appPort = window.location.port || (window.location.protocol === "https:" ? "443" : "80");
+      const proxyConfig = FIXED_PORT_PROXIES[provider] || null;
       let redirectUri;
-      if (provider === "codex") {
-        redirectUri = "http://localhost:1455/auth/callback";
-      } else if (provider === "xai") {
-        redirectUri = "http://127.0.0.1:56121/callback";
+      if (proxyConfig) {
+        redirectUri = `http://${proxyConfig.host}:${proxyConfig.port}${proxyConfig.path}`;
       } else if (provider === "zcode") {
         // Z.ai client (per ZCode source) only accepts custom URL scheme `zcode://zai-auth/callback`.
         // Browser shows ERR_UNKNOWN_URL_SCHEME; user copies URL from address bar → manual paste.
@@ -252,7 +293,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         redirectUri = `http://localhost:${appPort}/callback`;
       }
 
-      // Build authorize URL first to get codeVerifier/state for codex server-side mode
+      // Build authorize URL first to get codeVerifier/state for server-side proxy mode
       const authorizeUrl = new URL(`/api/oauth/${provider}/authorize`, window.location.origin);
       authorizeUrl.searchParams.set("redirect_uri", redirectUri);
       if (oauthMeta) {
@@ -263,12 +304,13 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (!res.ok) throw new Error(data.error);
       if (flowId !== flowIdRef.current || !openedRef.current) return;
 
-      // Codex: start proxy with server-side session (auto-exchange) + fallback to channels
-      let codexProxyActive = false;
-      let codexServerSide = false;
-      if (provider === "codex") {
+      // Shared fixed-port callback proxy branch (codex, chatgpt, xai)
+      let proxyActive = false;
+      let proxyServerSide = false;
+      let portBusyError = null;
+      if (proxyConfig) {
         try {
-          const proxyUrl = new URL(`/api/oauth/codex/start-proxy`, window.location.origin);
+          const proxyUrl = new URL(`/api/oauth/${provider}/start-proxy`, window.location.origin);
           proxyUrl.searchParams.set("app_port", appPort);
           proxyUrl.searchParams.set("state", data.state);
           proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
@@ -276,37 +318,18 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           const proxyRes = await fetch(proxyUrl.toString());
           const proxyData = await proxyRes.json();
           if (flowId !== flowIdRef.current || !openedRef.current) return;
-          codexProxyActive = proxyData.success;
-          codexServerSide = !!proxyData.serverSide;
-        } catch {
-          codexProxyActive = false;
-        }
-      }
-
-      // xAI: same fixed-port server-side proxy pattern as codex (port 56121)
-      let xaiProxyActive = false;
-      let xaiServerSide = false;
-      if (provider === "xai") {
-        try {
-          const proxyUrl = new URL(`/api/oauth/xai/start-proxy`, window.location.origin);
-          proxyUrl.searchParams.set("app_port", appPort);
-          proxyUrl.searchParams.set("state", data.state);
-          proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
-          proxyUrl.searchParams.set("redirect_uri", redirectUri);
-          const proxyRes = await fetch(proxyUrl.toString());
-          const proxyData = await proxyRes.json();
-          xaiProxyActive = proxyData.success;
-          xaiServerSide = !!proxyData.serverSide;
-          if (!xaiProxyActive && proxyData.reason === "port_busy") {
-            throw new Error("Port 56121 in use; close the conflicting process and retry");
+          proxyActive = !!proxyData.success;
+          proxyServerSide = !!proxyData.serverSide;
+          if (!proxyActive && proxyData.reason === "port_busy") {
+            portBusyError = new Error(`Port ${proxyConfig.port} in use; close the conflicting process and retry`);
           }
-        } catch (e) {
-          if (e?.message) throw e;
-          xaiProxyActive = false;
+        } catch {
+          proxyActive = false;
         }
       }
+      if (portBusyError) throw portBusyError;
 
-      setAuthData({ ...data, redirectUri, codexServerSide, xaiServerSide });
+      setAuthData({ ...data, redirectUri, proxyProvider: proxyServerSide ? provider : null });
 
       // Guard: device_code providers return authUrl:null from /authorize. Never window.open(null)
       // (browsers coerce it to the relative path ".../null").
@@ -319,25 +342,19 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         throw new Error("No authorization URL returned from OAuth provider");
       }
 
-      if (provider === "codex" && codexProxyActive) {
+      if (proxyConfig && proxyActive) {
         // Proxy active: callback will be handled server-side (auto-exchange) or via channels (fallback)
         setStep("waiting");
         popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
         if (!popupRef.current) {
           setStep("input");
         }
-      } else if (provider === "xai" && xaiProxyActive) {
-        setStep("waiting");
-        popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
-        if (!popupRef.current) {
-          setStep("input");
-        }
-      } else if (!isLocalhost || provider === "codex" || provider === "xai" || provider === "zcode") {
+      } else if (!isLocalhost || proxyConfig || provider === "zcode") {
         // Non-localhost or proxy failed or zcode (custom-scheme callback): manual input mode
         setStep("input");
         window.open(data.authUrl, "_blank");
       } else {
-        // Localhost (non-Codex/xAI): Open popup and wait for message
+        // Localhost (non-fixed-port): Open popup and wait for message
         setStep("waiting");
         popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
         if (!popupRef.current) {
@@ -378,30 +395,29 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     } else if (justClosed) {
       flowIdRef.current += 1;
       pollingAbortRef.current = true;
+      cancelSleep();
       openedRef.current = false;
-      if (provider === "codex") {
-        fetch("/api/oauth/codex/stop-proxy").catch(() => {});
-      } else if (provider === "xai") {
-        fetch("/api/oauth/xai/stop-proxy").catch(() => {});
-      }
+      stopFixedPortProxy(provider);
     }
-  }, [isOpen, provider, startOAuthFlow, resetOAuthState]);
+  }, [isOpen, provider, startOAuthFlow, resetOAuthState, cancelSleep]);
 
   // Fixed-port server-side mode: poll status (proxy auto-exchanges + saves DB)
   useEffect(() => {
-    const pollProvider = authData?.codexServerSide ? "codex" : authData?.xaiServerSide ? "xai" : null;
+    const pollProvider = authData?.proxyProvider || null;
     if (!pollProvider || !authData?.state) return;
     if (callbackProcessedRef.current) return;
     let cancelled = false;
+    let timerId = null;
     const POLL_INTERVAL_MS = 1500;
     const MAX_ATTEMPTS = 200; // ~5 minutes
     let attempts = 0;
 
     const tick = async () => {
+      timerId = null;
       if (cancelled || callbackProcessedRef.current) return;
       attempts += 1;
       try {
-          const res = await fetch(`/api/oauth/${pollProvider}/poll-status?state=${encodeURIComponent(authData.state)}`);
+        const res = await fetch(`/api/oauth/${pollProvider}/poll-status?state=${encodeURIComponent(authData.state)}`);
         const data = await res.json();
         if (cancelled || callbackProcessedRef.current) return;
         if (data.status === "done") {
@@ -419,16 +435,23 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       } catch {
         // Network error, keep polling
       }
+      if (cancelled || callbackProcessedRef.current) return;
       if (attempts >= MAX_ATTEMPTS) {
         callbackProcessedRef.current = true;
         setError("Authentication timeout");
         setStep("error");
         return;
       }
-      setTimeout(tick, POLL_INTERVAL_MS);
+      timerId = setTimeout(tick, POLL_INTERVAL_MS);
     };
-    setTimeout(tick, POLL_INTERVAL_MS);
-    return () => { cancelled = true; };
+    timerId = setTimeout(tick, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      if (timerId) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
   }, [authData]);
 
   // Listen for OAuth callback via multiple methods
@@ -490,8 +513,10 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (event.key === "oauth_callback_v1" && event.newValue) {
         try {
           const data = JSON.parse(event.newValue);
-          handleCallback(data);
-          localStorage.removeItem("oauth_callback_v1");
+          if (data.state === authData.state) {
+            handleCallback(data);
+            localStorage.removeItem("oauth_callback_v1");
+          }
         } catch (e) {
           console.log("Failed to parse localStorage data");
         }
@@ -504,10 +529,12 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       const stored = localStorage.getItem("oauth_callback_v1");
       if (stored) {
         const data = JSON.parse(stored);
-        if (data.timestamp && Date.now() - data.timestamp < 30000) {
-          handleCallback(data);
+        if (data.state === authData.state) {
+          if (data.timestamp && Date.now() - data.timestamp < 30000) {
+            handleCallback(data);
+          }
+          localStorage.removeItem("oauth_callback_v1");
         }
-        localStorage.removeItem("oauth_callback_v1");
       }
     } catch {
       // localStorage may be unavailable or data may be malformed - ignore silently
@@ -573,13 +600,10 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
   // Clear session on modal close + cleanup proxy
   const handleClose = useCallback(() => {
-    if (provider === "codex") {
-      fetch("/api/oauth/codex/stop-proxy").catch(() => {});
-    } else if (provider === "xai") {
-      fetch("/api/oauth/xai/stop-proxy").catch(() => {});
-    }
+    cancelSleep();
+    stopFixedPortProxy(provider);
     onClose();
-  }, [onClose, provider]);
+  }, [onClose, provider, cancelSleep]);
 
   if (!provider || !providerInfo) return null;
   const isXaiProvider = provider === "xai";
@@ -595,22 +619,26 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         {/* Waiting + Manual Input combined (non-device-code) */}
         {(step === "waiting" || step === "input") && !isDeviceCode && (
           <>
-            {/* Option A: Auto via popup */}
-            <div className="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50">
-              <span className="material-symbols-outlined text-base text-primary animate-spin">
-                progress_activity
-              </span>
-              <span className="text-sm">
-                {isXaiProvider ? "Waiting for Grok Build OAuth…" : "Waiting for popup authorization…"}
-              </span>
-            </div>
+            {/* Option A: Auto via popup (only while waiting) */}
+            {step === "waiting" && (
+              <>
+                <div className="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50">
+                  <span className="material-symbols-outlined text-base text-primary animate-spin">
+                    progress_activity
+                  </span>
+                  <span className="text-sm">
+                    {isXaiProvider ? "Waiting for Grok Build OAuth…" : "Waiting for popup authorization…"}
+                  </span>
+                </div>
 
-            {/* Divider */}
-            <div className="flex items-center gap-3 my-1">
-              <div className="flex-1 h-px bg-border" />
-              <span className="text-xs text-text-muted uppercase tracking-wider">Or paste callback URL manually</span>
-              <div className="flex-1 h-px bg-border" />
-            </div>
+                {/* Divider */}
+                <div className="flex items-center gap-3 my-1">
+                  <div className="flex-1 h-px bg-border" />
+                  <span className="text-xs text-text-muted uppercase tracking-wider">Or paste callback URL manually</span>
+                  <div className="flex-1 h-px bg-border" />
+                </div>
+              </>
+            )}
 
             {/* Option B: Manual paste */}
             <div className="space-y-4">
