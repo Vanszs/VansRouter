@@ -1,9 +1,50 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OpenCodeExecutor } from "../../open-sse/executors/opencode.js";
 import { OpenCodeGoExecutor } from "../../open-sse/executors/opencode-go.js";
 import { PROVIDERS } from "../../open-sse/config/providers.js";
 import { OPENCODE_IP_LIMIT_POOL_TTL_MS, OPENCODE_TRANSIENT_POOL_TTL_MS } from "../../open-sse/config/runtimeConfig.js";
 import { rotationInProgressResponse } from "../../open-sse/utils/error.js";
+
+const { executeMock, markMock, earliestMock } = vi.hoisted(() => ({
+  executeMock: vi.fn(),
+  markMock: vi.fn(async () => {}),
+  earliestMock: vi.fn(() => null),
+}));
+
+vi.mock("../../open-sse/executors/index.js", () => ({
+  getExecutor: () => ({ noAuth: true, execute: executeMock }),
+}));
+vi.mock("../../open-sse/services/proxyPoolFitness.js", () => ({
+  markPoolUnfit: markMock,
+  earliestPoolUnfitUntil: earliestMock,
+}));
+vi.mock("../../open-sse/utils/requestLogger.js", () => ({
+  createRequestLogger: async () => ({
+    logClientRawRequest: vi.fn(),
+    logRawRequest: vi.fn(),
+    logTargetRequest: vi.fn(),
+    logProviderResponse: vi.fn(),
+    logConvertedResponse: vi.fn(),
+    logError: vi.fn(),
+  }),
+}));
+vi.mock("../../open-sse/utils/stream.js", () => ({
+  COLORS: { red: "", reset: "" },
+  createPassthroughStreamWithLogger: vi.fn(() => new TransformStream()),
+}));
+vi.mock("uuid", () => ({ v4: () => "00000000-0000-4000-8000-000000000000" }));
+vi.mock("@/lib/usageDb.js", () => ({
+  trackPendingRequest: vi.fn(),
+  appendRequestLog: vi.fn(async () => {}),
+  saveRequestDetail: vi.fn(async () => {}),
+  saveRequestUsage: vi.fn(async () => {}),
+}));
+
+const { handleChatCore } = await import("../../open-sse/handlers/chatCore.js");
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 const executor = new OpenCodeExecutor();
 const parse = (status, text) => executor.parseError({ status }, text);
@@ -91,5 +132,78 @@ describe("OpenCode Go stays account-scoped", () => {
   it("keeps the default retry policy instead of egress retries=0", () => {
     expect(PROVIDERS["opencode-go"].retry).toBeUndefined();
     expect(PROVIDERS.opencode.retry[503].attempts).toBe(0);
+  });
+});
+
+describe("OpenCode free all-pools-benched wait response", () => {
+  it("does not report a same-pool rotation when every pool is benched", async () => {
+    earliestMock.mockReturnValueOnce(Date.now() + 24 * 60 * 60 * 1000);
+    executeMock.mockImplementationOnce(async () => {
+      const error = new Error("free usage limit");
+      error.poolScoped = { reason: "ip-limit", deferRotation: true };
+      throw error;
+    });
+
+    const result = await handleChatCore({
+      body: {
+        model: "oc/deepseek-v4.1-flash-free",
+        stream: false,
+        messages: [{ role: "user", content: "hi" }],
+      },
+      modelInfo: { provider: "opencode", model: "deepseek-v4.1-flash-free" },
+      credentials: {
+        apiKey: "public",
+        providerSpecificData: {
+          connectionProxyEnabled: true,
+          connectionProxyUrl: "http://pool",
+          proxyRotationStrategy: "round-robin",
+          proxyPoolIds: ["aff7", "c120"],
+          proxyPoolId: "aff7",
+        },
+      },
+      connectionId: "proxy:aff7",
+      resolveProxyConfig: vi.fn(async () => null),
+      log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
+    });
+
+    expect(markMock).toHaveBeenCalledOnce();
+    expect(earliestMock).toHaveBeenCalledWith(["aff7", "c120"], "opencode::*");
+    expect(result.rotationPending).toMatchObject({ fromPoolId: "aff7", toPoolId: null });
+    expect(result.response.headers.get("x-vansroute-rotation")).toBeNull();
+    expect(Number(result.response.headers.get("retry-after"))).toBeGreaterThan(80_000);
+  });
+
+  it("advertises the real bench expiry for a static pool with no eligible list", async () => {
+    earliestMock.mockReturnValueOnce(Date.now() + 24 * 60 * 60 * 1000);
+    executeMock.mockImplementationOnce(async () => {
+      const error = new Error("free usage limit");
+      error.poolScoped = { reason: "ip-limit", deferRotation: true };
+      throw error;
+    });
+
+    const result = await handleChatCore({
+      body: {
+        model: "oc/deepseek-v4.1-flash-free",
+        stream: false,
+        messages: [{ role: "user", content: "hi" }],
+      },
+      modelInfo: { provider: "opencode", model: "deepseek-v4.1-flash-free" },
+      credentials: {
+        apiKey: "public",
+        providerSpecificData: {
+          connectionProxyEnabled: true,
+          connectionProxyUrl: "http://pool",
+          proxyRotationStrategy: "none",
+          proxyPoolIds: [],
+          proxyPoolId: "aff7",
+        },
+      },
+      connectionId: "proxy:aff7",
+      resolveProxyConfig: vi.fn(async () => null),
+      log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
+    });
+
+    expect(earliestMock).toHaveBeenCalledWith(["aff7"], "opencode::*");
+    expect(Number(result.response.headers.get("retry-after"))).toBeGreaterThan(80_000);
   });
 });
