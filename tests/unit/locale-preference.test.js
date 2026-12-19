@@ -69,4 +69,52 @@ describe("dashboard locale preference", () => {
     document.cookie = "locale=%ZZ";
     expect(getPreferredLocale()).toBe("en");
   });
+
+  it("lets React characterData updates advance without freezing and restores source text on switch back to en", async () => {
+    vi.resetModules();
+    let observerCb = null;
+    vi.stubGlobal("MutationObserver", class {
+      constructor(cb) { observerCb = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    const pref = await import("../../src/i18n/preference.js");
+    const rt = await import("../../src/i18n/runtime.js");
+
+    const makeTextNode = (value) => ({
+      nodeType: 3,
+      nodeValue: value,
+      parentElement: { tagName: "SPAN", hasAttribute: () => false, parentElement: null, classList: { contains: () => false } },
+    });
+    const counterNode = makeTextNode("60");
+    const labelNode = makeTextNode("Settings");
+    const nodes = [counterNode, labelNode];
+    let idx = 0;
+    vi.stubGlobal("document", {
+      cookie: "",
+      body: {},
+      createTreeWalker: () => ({ nextNode: () => nodes[idx++] || null }),
+    });
+
+    fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "zh-CN" }));
+    fetch.mockResolvedValueOnce(Response.json({ Settings: "设置" }));
+    await pref.savePreferredLocale("zh-CN");
+    await rt.reloadTranslations();
+
+    expect(counterNode.nodeValue).toBe("60");
+    expect(labelNode.nodeValue).toBe("设置");
+
+    // Simulate in-place React text updates triggering characterData mutation
+    counterNode.nodeValue = "59";
+    observerCb([{ type: "characterData", target: counterNode }]);
+    expect(counterNode.nodeValue).toBe("59");
+
+    // Switch back to English and verify translated label restores to source
+    idx = 0;
+    fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "en" }));
+    await pref.savePreferredLocale("en");
+    await rt.reloadTranslations();
+    expect(labelNode.nodeValue).toBe("Settings");
+    expect(counterNode.nodeValue).toBe("59");
+  });
 });
