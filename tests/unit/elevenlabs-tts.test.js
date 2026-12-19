@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { handleTtsCore, fetchElevenLabsModels } from "../../open-sse/handlers/ttsCore.js";
+import { handleTtsCore } from "../../open-sse/handlers/ttsCore.js";
+import { fetchElevenLabsModels } from "../../open-sse/handlers/ttsProviders/index.js";
 import { buildTtsProviderModels } from "../../open-sse/config/ttsModels.js";
 import { PROVIDER_MODELS } from "../../open-sse/config/providerModels.js";
 

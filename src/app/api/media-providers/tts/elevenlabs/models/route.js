@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getProviderConnections } from "@/lib/localDb";
-import { fetchElevenLabsModels } from "open-sse/handlers/ttsCore.js";
+import { fetchElevenLabsModels } from "open-sse/handlers/ttsProviders/index.js";
 import { TTS_MODELS_CONFIG } from "open-sse/config/ttsModels.js";
 
 /**

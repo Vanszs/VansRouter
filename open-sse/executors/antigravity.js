@@ -9,7 +9,7 @@ import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { scrubProxyAndFingerprintHeaders } from "../services/antigravityHeaderScrub.js";
 import { cleanJSONSchemaForAntigravity, normalizeGeminiContents } from "../translator/formats/gemini.js";
 import { DEFAULT_THINKING_AG_SIGNATURE, DEFAULT_THINKING_GEMINI_CLI_SIGNATURE } from "../config/defaultThinkingSignature.js";
-import { getGeminiThoughtSignature, getGeminiThoughtSignatureSync } from "../services/thoughtSignatureStore.js";
+import { getGeminiThoughtSignatureSync } from "../services/thoughtSignatureStore.js";
 import { GEMINI_LONG_DECODE_MAX_OUTPUT, supportsGeminiLongDecode, wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
 import { isGemini4Model } from "../providers/capabilities.js";
 import { errorResponse } from "../utils/error.js";
@@ -271,17 +271,17 @@ export class AntigravityExecutor extends BaseExecutor {
       const sessionId = args.credentials?._clientSessionId || args.body.request.sessionId;
       const model = args.body.model || args.model;
       const lookups = new Map();
-      const restored = await Promise.all(contents.map(async (content) => ({
+      const restored = contents.map((content) => ({
         ...content,
-        parts: await Promise.all((content.parts || []).map(async (part) => {
+        parts: (content.parts || []).map((part) => {
           const id = part.functionCall?.id;
           const signature = part.thoughtSignature;
           if (!id || (signature && signature !== DEFAULT_THINKING_AG_SIGNATURE && signature !== DEFAULT_THINKING_GEMINI_CLI_SIGNATURE)) return part;
-          if (!lookups.has(id)) lookups.set(id, getGeminiThoughtSignature(id, sessionId, model));
-          const saved = await lookups.get(id);
+          if (!lookups.has(id)) lookups.set(id, getGeminiThoughtSignatureSync(id, sessionId, model));
+          const saved = lookups.get(id);
           return saved ? { ...part, thoughtSignature: saved } : part;
-        })),
-      })));
+        }),
+      }));
       args = { ...args, body: { ...args.body, request: { ...args.body.request, contents: restored } } };
     }
     let result = await super.execute(args);
