@@ -20,6 +20,31 @@ const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
 // The password-change grant may touch these keys and nothing else.
 const GRANT_ALLOWED_KEYS = new Set(["newPassword", "currentPassword"]);
 
+function hasText(value) {
+  return typeof value === "string" && !!value.trim();
+}
+
+function validatePromptConfig(config) {
+  if (!config || !Array.isArray(config.presets) || typeof config.active !== "string") {
+    return "Invalid custom prompt configuration";
+  }
+  const names = new Set();
+  for (const preset of config.presets) {
+    if (!hasText(preset?.name) || typeof preset.system !== "string" || !Array.isArray(preset.pairs)) {
+      return "Invalid custom prompt preset";
+    }
+    if (names.has(preset.name)) return "Duplicate preset name";
+    names.add(preset.name);
+    if (preset.pairs.some(pair => !hasText(pair?.user) || !hasText(pair?.assistant))) {
+      return "Complete both messages in each pair";
+    }
+  }
+  if (config.presets.length ? !config.presets.some(p => p.name === config.active) : config.active !== "") {
+    return "Invalid active preset";
+  }
+  return null;
+}
+
 export async function GET() {
   try {
     const settings = await getSettings();
@@ -70,6 +95,22 @@ export async function PATCH(request) {
 
     // Strip protected secrets before any internal handling sets them
     for (const key of PROTECTED_SETTING_KEYS) delete body[key];
+
+    if (body.customPromptConfig !== undefined) {
+      const error = validatePromptConfig(body.customPromptConfig);
+      if (error) return NextResponse.json({ error }, { status: 400 });
+      const { active, presets } = body.customPromptConfig;
+      body.customPromptConfig = {
+        active,
+        presets: presets.map(({ name, system, pairs }) => ({
+          name, system, pairs: pairs.map(({ user, assistant }) => ({ user, assistant })),
+        })),
+      };
+    }
+    if ((body.customPromptEnabled !== undefined && typeof body.customPromptEnabled !== "boolean") ||
+        (body.customPrompt !== undefined && typeof body.customPrompt !== "string")) {
+      return NextResponse.json({ error: "Invalid custom prompt settings" }, { status: 400 });
+    }
 
     // If updating password, enforce the production strength policy before hashing it.
     if (body.newPassword && !isStrongInitialPassword(body.newPassword)) {

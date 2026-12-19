@@ -1,6 +1,7 @@
 // RTK port constants (mirror Rust defaults)
 export const RAW_CAP = 10 * 1024 * 1024;      // 10 MiB
 export const MIN_COMPRESS_SIZE = 500;          // bytes; skip tiny blobs
+export const NORMALIZE_MIN_CHARS = 400;        // upstream RTK_PROXY_NORM default floor
 export const HEADROOM_TOOL_OUTPUT_MAX_DEPTH = 8; // bound native tool-output traversal
 export const DETECT_WINDOW = 1024;             // autodetect peeks first N chars
 export const GIT_LOG_MAX_LINES = 200;          // gitLog line cap
@@ -57,5 +58,7 @@ export const FILTERS = {
   SMART_TRUNCATE: "smart-truncate",
   READ_NUMBERED: "read-numbered",
   SEARCH_LIST: "search-list",
-  BUILD_OUTPUT: "build-output"
+  BUILD_OUTPUT: "build-output",
+  PYTEST: "pytest",
+  GO_TEST: "go-test"
 };

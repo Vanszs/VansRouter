@@ -50,6 +50,7 @@ vi.mock("@/sse/services/auth.js", () => ({
   getProviderCredentials: mocks.getProviderCredentials,
   markAccountUnavailable: mocks.markAccountUnavailable,
   clearAccountError: mocks.clearAccountError,
+  checkKeyLimits: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("../../src/sse/services/auth.js", () => ({
   extractApiKey: mocks.extractApiKey,
@@ -61,6 +62,7 @@ vi.mock("../../src/sse/services/auth.js", () => ({
   getProviderCredentials: mocks.getProviderCredentials,
   markAccountUnavailable: mocks.markAccountUnavailable,
   clearAccountError: mocks.clearAccountError,
+  checkKeyLimits: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/sse/services/allowedModels.js", () => ({ isModelAllowed: mocks.isModelAllowed }));

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { deleteApiKey, getApiKeyById, updateApiKey } from "@/lib/localDb";
+import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
+import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
 
 // GET /api/keys/[id] - Get single key
 export async function GET(request, { params }) {
@@ -21,7 +23,7 @@ export async function PUT(request, { params }) {
   try {
     const { id } = await params;
     const body = await request.json();
-    const { isActive, allowedProviders, allowedCombos, allowedKinds, name } = body;
+    const { isActive, allowedProviders, allowedCombos, allowedKinds, name, note } = body;
 
     const existing = await getApiKeyById(id);
     if (!existing) {
@@ -30,9 +32,25 @@ export async function PUT(request, { params }) {
 
     const updateData = {};
     if (isActive !== undefined) updateData.isActive = isActive;
-    // Name is optional on update; ignore blank/whitespace-only values.
-    if ("name" in body && typeof name === "string" && name.trim()) {
-      updateData.name = name.trim();
+    if (name !== undefined) {
+      if (typeof name !== "string" || !name.trim()) {
+        return NextResponse.json({ error: "Name is required" }, { status: 400 });
+      }
+      const trimmed = name.trim();
+      if (trimmed.length > API_KEY_NAME_MAX_LENGTH) {
+        return NextResponse.json({ error: `Name must be ${API_KEY_NAME_MAX_LENGTH} characters or fewer` }, { status: 400 });
+      }
+      updateData.name = trimmed;
+    }
+    if (note !== undefined) {
+      if (note !== null && typeof note !== "string") {
+        return NextResponse.json({ error: "Note must be a string" }, { status: 400 });
+      }
+      const trimmed = (note || "").trim();
+      if (trimmed.length > API_KEY_NOTE_MAX_LENGTH) {
+        return NextResponse.json({ error: `Note must be ${API_KEY_NOTE_MAX_LENGTH} characters or fewer` }, { status: 400 });
+      }
+      updateData.note = trimmed || null;
     }
     // null = all allowed, [] = none, [x] = specific. Only update if key present in body.
     if ("allowedProviders" in body) {
@@ -44,6 +62,9 @@ export async function PUT(request, { params }) {
     if ("allowedKinds" in body) {
       updateData.allowedKinds = allowedKinds === null ? null : (Array.isArray(allowedKinds) ? allowedKinds : null);
     }
+    const limits = validateKeyLimitInput(body);
+    if (!limits.ok) return NextResponse.json({ error: limits.error }, { status: 400 });
+    Object.assign(updateData, limits.value);
 
     const updated = await updateApiKey(id, updateData);
     return NextResponse.json({ key: updated });

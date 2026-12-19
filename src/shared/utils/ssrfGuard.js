@@ -98,14 +98,25 @@ export async function fetchPublic(url, init = {}, { maxRedirects = 5, trustedOri
   };
   await assertAllowed(url);
   let currentUrl = url;
+  let currentInit = init;
   for (let hop = 0; ; hop++) {
-    const res = await fetch(currentUrl, { ...init, redirect: "manual" });
+    const res = await fetch(currentUrl, { ...currentInit, redirect: "manual" });
     if (res.status < 300 || res.status >= 400) return res;
     const location = res.headers.get("location");
     if (!location) return res;
-    if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
+    if (hop >= maxRedirects) {
+      res.body?.cancel?.().catch(() => {});
+      throw new Error("Blocked URL: too many redirects");
+    }
     const nextUrl = new URL(location, currentUrl).toString();
+    res.body?.cancel?.().catch(() => {});
     await assertAllowed(nextUrl);
+    if (new URL(nextUrl).origin !== new URL(currentUrl).origin && currentInit.headers) {
+      const headers = new Headers(currentInit.headers);
+      headers.delete("authorization");
+      headers.delete("proxy-authorization");
+      currentInit = { ...currentInit, headers };
+    }
     currentUrl = nextUrl;
   }
 }

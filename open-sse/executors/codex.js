@@ -14,6 +14,8 @@ import { DEFAULT_RETRY_CONFIG, HTTP_STATUS, resolveRetryEntry } from "../config/
 import { dbg } from "../utils/debugLog.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { stripCodexUnsupportedPatterns } from "../utils/codexToolSchema.js";
+import { readResponsesJsonChunk, ResponsesJsonIdleTimeoutError } from "../utils/responsesJsonIdleTimeout.js";
+import { errorResponse } from "../utils/error.js";
 
 // SSE error patterns inside 200-OK bodies. Some retry same account first; capacity rotates accounts.
 const CODEX_SSE_RETRY_PATTERNS = ["server_is_overloaded", "service_unavailable_error"];
@@ -37,6 +39,17 @@ const CODEX_SSE_USER_OUTPUT_PATTERNS = [
 const CODEX_SSE_PEEK_BYTES = 256 * 1024;
 
 function codexOverloadPattern(errorBody) {
+  let parsed = null;
+  if (typeof errorBody === "string") {
+    try { parsed = JSON.parse(errorBody); } catch { /* plain text */ }
+  } else if (errorBody && typeof errorBody === "object") {
+    parsed = errorBody;
+  }
+  const err = parsed?.response?.error || parsed?.error || parsed;
+  const type = String(err?.type || "").toLowerCase();
+  const code = String(err?.code || "").toLowerCase();
+  if (type === "service_unavailable_error" || code === "server_is_overloaded") return code || type;
+  if (type === "rate_limit_error" || code === "rate_limit_exceeded") return code || type;
   const lower = String(errorBody || "").toLowerCase();
   return CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.find((p) => lower.includes(p))
     || CODEX_SSE_RETRY_PATTERNS.find((p) => lower.includes(p))
@@ -338,7 +351,11 @@ export class CodexExecutor extends BaseExecutor {
     let attempt = 0;
     while (true) {
       const result = await super.execute(args);
-      const peek = await this._peekSseTransientError(result.response);
+      const peek = await this._peekSseTransientError(result.response, args.clientRequestedStreaming === false, singleAccount);
+      if (peek.timeoutError) {
+        result.response = errorResponse(HTTP_STATUS.GATEWAY_TIMEOUT, peek.timeoutError.message);
+        return result;
+      }
       if (!peek.matched) {
         if (peek.replacementBody) {
           result.response = new Response(peek.replacementBody, {
@@ -349,7 +366,7 @@ export class CodexExecutor extends BaseExecutor {
         }
         return result;
       }
-      if (peek.startupOverload && !singleAccount) {
+      if (peek.startupOverload && (!singleAccount || peek.bufferedHandshakes === 0)) {
         args.log?.warn?.("RETRY", `CODEX | SSE startup overload "${peek.message}" → account failover`);
         result.response = codexSseErrorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, peek.message || CODEX_MODEL_CAPACITY_MESSAGE);
         return result;
@@ -374,13 +391,14 @@ export class CodexExecutor extends BaseExecutor {
   // Peek first N bytes of SSE body to detect upstream transient errors.
   // Returns { matched: string|null, message: string|null, accountFallback: boolean, replacementBody: ReadableStream|null }.
   // Caller must use replacementBody when no error matched (original body has been read).
-  async _peekSseTransientError(response) {
+  async _peekSseTransientError(response, buffersJson = false, singleAccount = false) {
     if (!response || !response.ok || !response.body) return { matched: null, message: null, accountFallback: false, startupOverload: false, replacementBody: null };
+    const contentType = (response.headers?.get?.("content-type") || "").toLowerCase();
+    const isSse = !contentType || contentType.includes("text/event-stream");
+    if (!isSse) return { matched: null, message: null, accountFallback: false, startupOverload: false, replacementBody: response.body };
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     const chunks = [];
-    const contentType = response.headers?.get?.("content-type") || "";
-    const isSse = !contentType || contentType.includes("text/event-stream");
     const bootstrapState = { pending: "" };
     let text = "";
     let bufferedHandshakes = 0;
@@ -392,7 +410,7 @@ export class CodexExecutor extends BaseExecutor {
     try {
       let release = false;
       while (!release && (isSse || text.length < CODEX_SSE_PEEK_BYTES)) {
-        const { done, value } = await reader.read();
+        const { done, value } = await (isSse && buffersJson ? readResponsesJsonChunk(reader) : reader.read());
         if (done) break;
         chunks.push(value);
         const chunkText = decoder.decode(value, { stream: true });
@@ -408,7 +426,7 @@ export class CodexExecutor extends BaseExecutor {
               matched = classified.matched;
               message = classified.message;
               accountFallback = CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.includes(matched);
-              startupOverload = !accountFallback;
+              startupOverload = true;
               release = true;
               break;
             }
@@ -417,7 +435,7 @@ export class CodexExecutor extends BaseExecutor {
               break;
             }
             if (classified.kind === "comment" || classified.kind === "heartbeat" || classified.kind === "handshake") {
-              if (classified.kind === "handshake" && ++bufferedHandshakes > CODEX_SSE_BOOTSTRAP_MAX_EVENTS) {
+              if (classified.kind === "handshake" && (singleAccount || ++bufferedHandshakes >= CODEX_SSE_BOOTSTRAP_MAX_EVENTS)) {
                 release = true;
                 break;
               }
@@ -436,7 +454,7 @@ export class CodexExecutor extends BaseExecutor {
           if (CODEX_SSE_USER_OUTPUT_PATTERNS.some(p => lowerText.includes(p))) break;
         }
       }
-      if (!matched && isSse && bootstrapState.pending.trim()) {
+      if (!matched && !release && isSse && bootstrapState.pending.trim()) {
         const classified = classifyCodexBootstrapFrame(bootstrapState.pending);
         if (classified.kind === "overload") {
           matched = classified.matched;
@@ -446,13 +464,17 @@ export class CodexExecutor extends BaseExecutor {
         }
       }
     } catch (e) {
+      if (e instanceof ResponsesJsonIdleTimeoutError) {
+        reader.releaseLock();
+        return { timeoutError: e };
+      }
       dbg("CODEX", `peek read error: ${e.message}`);
     }
 
     if (matched) {
       try { await reader.cancel(); } catch { /* noop */ }
       try { reader.releaseLock(); } catch { /* noop */ }
-      return { matched, message: message || extractSseErrorMessage(text, matched), accountFallback, startupOverload, replacementBody: null };
+      return { matched, message: message || extractSseErrorMessage(text, matched), accountFallback, startupOverload, bufferedHandshakes, replacementBody: null };
     }
 
     reader.releaseLock();
@@ -473,7 +495,7 @@ export class CodexExecutor extends BaseExecutor {
         } catch (e) { controller.error(e); }
       },
       cancel(reason) {
-        try { upstreamReader?.cancel(reason); } catch { /* noop */ }
+        return upstreamReader?.cancel(reason);
       },
     });
     return { matched: null, message: null, accountFallback: false, replacementBody };

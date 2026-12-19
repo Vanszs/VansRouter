@@ -296,7 +296,29 @@ function buildThinkingPlaceholder(provider, unsigned = false) {
 // 1. thinking.type "adaptive" → unsupported on Haiku
 // 2. output_config.effort → unsupported on Haiku
 // 3. role "system" messages (mid-conversation-system beta) → only top-level system is allowed
-export function normalizeClaudePassthrough(body, model = "") {
+const MID_CONVERSATION_SYSTEM_MODEL = /^claude-(opus|fable|sonnet-5-5|haiku-5-5)/;
+
+// Newer Claude models accept role:"system" turns behind the
+// mid-conversation-system beta. Keeping them preserves operator-level
+// authority; folding them into a user turn changes their meaning. Only keep
+// them when the shape is one Anthropic accepts: a top-level system prompt,
+// tools, the model capability, and at least one real user turn before the
+// first system message.
+export function shouldUseMidConversationSystem(body, model = "") {
+  const hasSystem = typeof body?.system === "string"
+    ? body.system.trim().length > 0
+    : Array.isArray(body?.system) && body.system.length > 0;
+  const hasTools = Array.isArray(body?.tools) && body.tools.length > 0;
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const firstSystem = messages.findIndex((message) => message?.role === ROLE.SYSTEM);
+  const hasUserBefore = firstSystem > 0 && messages
+    .slice(0, firstSystem)
+    .some((message) => message?.role === ROLE.USER);
+  return hasSystem && hasTools && hasUserBefore && MID_CONVERSATION_SYSTEM_MODEL.test(String(model));
+}
+
+export function normalizeClaudePassthrough(body, model = "", provider = null) {
+  const keepSystemRole = provider === "claude" && shouldUseMidConversationSystem(body, model);
   if (!body || typeof body !== "object") return body;
 
   // 1. Downgrade adaptive thinking for models that don't support it
@@ -320,8 +342,9 @@ export function normalizeClaudePassthrough(body, model = "") {
     for (const msg of body.messages) normalizeMessageContent(msg);
   }
 
-  // 2. Hoist mid-conversation system messages into the top-level system field
-  if (Array.isArray(body.messages)) {
+  // 2. Hoist mid-conversation system messages into the top-level system field.
+  // Models that accept the mid-conversation-system beta keep the role intact instead.
+  if (Array.isArray(body.messages) && !keepSystemRole) {
     const systemBlocks = [];
     const messages = [];
     for (const msg of body.messages) {

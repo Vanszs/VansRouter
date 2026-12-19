@@ -1,5 +1,6 @@
 import { OPENAI_BLOCK, CLAUDE_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
 import { ROLE } from "../translator/schema/roles.js";
+import { CLAUDE_SYSTEM_PROMPT } from "../config/appConstants.js";
 
 const SEP = "\n\n";
 
@@ -200,10 +201,16 @@ export function injectClaudeSystem(body, prompt) {
         }
       } catch (_) {}
 
+      let insertAt = lastCacheIndex >= 0 ? lastCacheIndex : system.length;
+      // OAuth-backed Anthropic nodes reject Opus/Sonnet unless system[0] is the
+      // Claude Code identity line. With a single cached block the splice index
+      // is 0, so inserting there moves the identity to system[1] and yields a
+      // bare 429 (#5756). Keep the identity first.
       try {
-        if (lastCacheIndex >= 0) system.splice(lastCacheIndex, 0, block);
-        else system.push(block);
+        if (typeof system[insertAt]?.text === "string"
+          && system[insertAt].text.startsWith(CLAUDE_SYSTEM_PROMPT)) insertAt += 1;
       } catch (_) {}
+      try { system.splice(insertAt, 0, block); } catch (_) {}
       return;
     }
 

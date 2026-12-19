@@ -20,13 +20,15 @@ export function gitStatus(input) {
   const stagedFiles = [];
   const modifiedFiles = [];
   const untrackedFiles = [];
+  const conflictFiles = [];
   let staged = 0;
   let modified = 0;
   let untracked = 0;
   let conflicts = 0;
+  let inUntrackedSection = false;
 
   for (const raw of lines) {
-    if (!raw.trim()) continue;
+    if (!raw.trim()) { inUntrackedSection = false; continue; }
 
     // Long-form branch detection (LLM usually sends this, not porcelain)
     const longBranch = raw.match(/^On branch (\S+)/);
@@ -34,6 +36,17 @@ export function gitStatus(input) {
 
     // Porcelain branch header: "## main...origin/main"
     if (raw.startsWith("##")) { branch = raw.replace(/^##\s*/, ""); continue; }
+
+    // Long form groups untracked paths under this header, one bare path per line
+    if (/^Untracked files:/.test(raw)) { inUntrackedSection = true; continue; }
+    if (inUntrackedSection) {
+      const path = raw.trim();
+      if (!path.startsWith("(")) {
+        untracked++;
+        untrackedFiles.push(path);
+      }
+      continue;
+    }
 
     // Porcelain status (2 chars + space + path)
     if (raw.length >= 3 && /^[ MADRCU?!][ MADRCU?!] /.test(raw)) {
@@ -52,6 +65,7 @@ export function gitStatus(input) {
         stagedFiles.push(file);
       } else if (x === "U") {
         conflicts++;
+        conflictFiles.push(file);
       }
 
       if (y === "M" || y === "D") {
@@ -66,7 +80,7 @@ export function gitStatus(input) {
     if (longMatch) {
       const kind = longMatch[1];
       const path = longMatch[2].trim();
-      if (kind === "both modified") { conflicts++; }
+      if (kind === "both modified") { conflicts++; conflictFiles.push(path); }
       else if (kind === "modified" || kind === "deleted") { modified++; modifiedFiles.push(path); }
       else if (kind === "new file" || kind === "renamed") { staged++; stagedFiles.push(path); }
       continue;
@@ -74,6 +88,14 @@ export function gitStatus(input) {
 
     // "Untracked files:" section — gather bare paths after this marker
     // Handled implicitly: plain paths without markers are skipped (safer).
+  }
+
+  // Nothing parsed as a status line, no branch, and no explicit "clean"
+  // marker → this was not git-status output. Return the input untouched
+  // instead of fabricating "clean — nothing to commit". (#5957)
+  const hasCleanMarker = /nothing to commit/i.test(input);
+  if (staged === 0 && modified === 0 && untracked === 0 && conflicts === 0 && !branch && !hasCleanMarker) {
+    return input;
   }
 
   let out = "";
@@ -105,6 +127,7 @@ export function gitStatus(input) {
 
   if (conflicts > 0) {
     out += `conflicts: ${conflicts} files\n`;
+    for (const f of conflictFiles) out += `   ${f}\n`;
   }
 
   if (staged === 0 && modified === 0 && untracked === 0 && conflicts === 0) {

@@ -37,7 +37,7 @@ export {
 
 // API keys
 export {
-  getApiKeys, getApiKeyById, createApiKey, updateApiKey, deleteApiKey, validateApiKey,
+  getApiKeys, getApiKeyById, createApiKey, updateApiKey, deleteApiKey, validateApiKey, getApiKeyPeriodUsage,
 } from "./repos/apiKeysRepo.js";
 
 // Combos
@@ -70,7 +70,7 @@ export {
 
 // Usage
 export {
-  statsEmitter, trackPendingRequest, getActiveRequests,
+  statsEmitter, trackPendingRequest, getActiveRequests, getActiveProviders,
   saveRequestUsage, getUsageHistory, getUsageStats, getChartData,
   appendRequestLog, getRecentLogs,
 } from "./repos/usageRepo.js";
@@ -91,7 +91,15 @@ export async function exportDb() {
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPoolFitness: db.all(`SELECT * FROM proxyPoolFitness ORDER BY poolId, scope`),
-    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt })),
+    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({
+      id: r.id, key: r.key, name: r.name, note: r.note || null, machineId: r.machineId,
+      isActive: r.isActive === 1, createdAt: r.createdAt,
+      allowedProviders: r.allowedProviders ?? null,
+      allowedCombos: r.allowedCombos ?? null,
+      allowedKinds: r.allowedKinds ?? null,
+      limit: r.limitType && r.limitValue > 0 ? { type: r.limitType, value: r.limitValue, reset: r.limitReset || "never" } : null,
+      expiresAt: r.expiresAt || null,
+    })),
     combos: db.all(`SELECT * FROM combos`).map((r) => ({ id: r.id, name: r.name, kind: r.kind, models: parseJson(r.models, []), context_length: r.context_length ?? null, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     modelAliases: {},
     customModels: [],
@@ -158,9 +166,17 @@ export async function importDb(payload) {
       );
     }
     for (const k of payload.apiKeys || []) {
+      const serializePerm = (v) => (v === null || v === undefined ? null : (typeof v === "string" ? v : JSON.stringify(Array.isArray(v) ? v : [])));
+      const lim = k.limit && k.limit.type && k.limit.value > 0 ? k.limit : null;
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString()]
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, allowedProviders, allowedCombos, allowedKinds, limitType, limitValue, limitReset, expiresAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          k.id, k.key, k.name || null, k.note || null, k.machineId || null,
+          k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(),
+          serializePerm(k.allowedProviders), serializePerm(k.allowedCombos), serializePerm(k.allowedKinds),
+          lim?.type ?? k.limitType ?? null, lim?.value ?? k.limitValue ?? null, lim?.reset ?? k.limitReset ?? null,
+          k.expiresAt || null,
+        ]
       );
     }
     for (const c of payload.combos || []) {

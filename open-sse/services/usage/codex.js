@@ -162,7 +162,10 @@ export async function getCodexRateLimitResetCredits(accessToken, proxyOptions = 
   }
 
   if (!response.ok) {
-    const message = data?.message || data?.error || data?.detail || `Codex reset credits API unavailable (${response.status}).`;
+    const message = data?.message
+      || (typeof data?.error === "string" ? data.error : data?.error?.message)
+      || data?.detail
+      || `Codex reset credits API unavailable (${response.status}).`;
     throw new Error(message);
   }
 
