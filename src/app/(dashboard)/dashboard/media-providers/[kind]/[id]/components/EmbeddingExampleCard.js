@@ -78,6 +78,7 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
     setRunning(true);
     setError("");
     setResult(null);
+    // eslint-disable-next-line react-hooks/purity -- inside async click handler, not render
     const start = Date.now();
     try {
       const headers = { "Content-Type": "application/json" };
@@ -87,6 +88,7 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
         headers,
         body: JSON.stringify(buildBody()),
       });
+      // eslint-disable-next-line react-hooks/purity -- inside async click handler, not render
       const latencyMs = Date.now() - start;
       const data = await res.json();
       if (!res.ok) { setError(data?.error?.message || data?.error || `HTTP ${res.status}`); return; }

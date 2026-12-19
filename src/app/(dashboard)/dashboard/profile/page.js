@@ -7,17 +7,8 @@ import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
-import { LOCALE_COOKIE, normalizeLocale } from "@/i18n/config";
+import { getPreferredLocale } from "@/i18n/preference";
 import { LOCALE_FLAGS } from "@/shared/constants/locales";
-
-function getLocaleFromCookie() {
-  if (typeof document === "undefined") return "en";
-  const cookie = document.cookie
-    .split(";")
-    .find((c) => c.trim().startsWith(`${LOCALE_COOKIE}=`));
-  const value = cookie ? decodeURIComponent(cookie.split("=")[1]) : "en";
-  return normalizeLocale(value);
-}
 
 export default function ProfilePage() {
   const { theme, setTheme, isDark } = useTheme();
@@ -62,7 +53,7 @@ export default function ProfilePage() {
      Locale sync on mount and bootstrap fetch of /api/settings. setState is
      intentional; the effect runs once or when langOpen toggles. */
   useEffect(() => {
-    setLocale(getLocaleFromCookie());
+    setLocale(getPreferredLocale());
   }, [langOpen]);
 
   useEffect(() => {

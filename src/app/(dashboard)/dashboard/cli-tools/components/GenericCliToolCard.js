@@ -8,6 +8,21 @@ import ApiKeySelect from "./ApiKeySelect";
 import useCliToolLifecycle from "./useCliToolLifecycle";
 import { matchKnownEndpoint } from "./cliEndpointMatch";
 import { buildModelGroups, collectModelValues, LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels";
+import {
+  PI_CONTEXT_WINDOWS,
+  PI_MAX_TOKENS,
+  PI_DEFAULT_CAPS,
+  PI_CAP_LIMITS,
+  PI_THINKING_LEVELS,
+  PI_DEFAULT_THINKING_LEVELS,
+  formatTokens,
+  sanitizeCap,
+  capOptions,
+  piModelCaps,
+  piInputHasImage,
+  buildPiModelEntry,
+  readPiModels,
+} from "@/shared/utils/piModels";
 
 const CONFIG_FILES = {
   pi: "~/.pi/agent/models.json",
@@ -34,32 +49,7 @@ const getConfiguredModels = (config) => {
   return list.map((model) => (typeof model === "string" ? model : model?.id)).filter(Boolean);
 };
 
-const PI_CONTEXT_WINDOWS = [200000, 400000, 600000, 1000000];
-const PI_MAX_TOKENS = [16000, 32000, 64000, 128000];
-const PI_DEFAULT_CAPS = { contextWindow: 200000, maxTokens: 64000 };
-const PI_CAP_LIMITS = { contextWindow: 2000000, maxTokens: 200000 };
-const formatTokens = (n) =>
-  n >= 1000000 ? `${+(n / 1000000).toFixed(2)}M` : `${Math.round(n / 1000)}k`;
-const sanitizeCap = (v, fallback, max) => {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 && n <= max ? n : fallback;
-};
-const capOptions = (values, current) =>
-  values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
-
-const getConfiguredCaps = (config) => {
-  const list = config?.providers?.["9router"]?.models;
-  if (!Array.isArray(list)) return {};
-  const caps = {};
-  for (const model of list) {
-    if (typeof model === "string" || !model?.id) continue;
-    caps[model.id] = {
-      contextWindow: sanitizeCap(model.contextWindow, PI_DEFAULT_CAPS.contextWindow, PI_CAP_LIMITS.contextWindow),
-      maxTokens: sanitizeCap(model.maxTokens, PI_DEFAULT_CAPS.maxTokens, PI_CAP_LIMITS.maxTokens),
-    };
-  }
-  return caps;
-};
+const getConfiguredCaps = (config) => readPiModels(config)?.caps || {};
 
 export default function GenericCliToolCard({ tool, isExpanded, onToggle, baseUrl, apiKeys, activeProviders, cloudEnabled, initialStatus, tunnelEnabled, tunnelPublicUrl, tailscaleEnabled, tailscaleUrl }) {
   const statusEndpoint = `/api/cli-tools/${tool.id}-settings`;
@@ -77,7 +67,7 @@ export default function GenericCliToolCard({ tool, isExpanded, onToggle, baseUrl
   const selectedModel = modelOverride ?? status?.config?.model ?? status?.config?.openai?.model ?? getConfiguredModels(status?.config)[0] ?? "";
   const selectedModels = modelsOverride ?? getConfiguredModels(status?.config);
   const configCaps = getConfiguredCaps(status?.config);
-  const capsFor = (id) => ({ ...PI_DEFAULT_CAPS, ...configCaps[id], ...modelCaps[id] });
+  const capsFor = (id) => piModelCaps({ ...configCaps[id], ...modelCaps[id] });
   const modelMissing = (hasModelField(tool.id) && !selectedModel) || (isMultiModel(tool.id) && selectedModels.length === 0);
 
   const configStatus = !status?.installed
@@ -96,7 +86,7 @@ export default function GenericCliToolCard({ tool, isExpanded, onToggle, baseUrl
       const payload = { baseUrl: getEffectiveBaseUrl(), apiKey: getKeyToUse() };
       if (isMultiModel(tool.id)) {
         payload.models = (selectedModels.length > 0 ? selectedModels : ["provider/model-id"])
-          .map((id) => ({ id, name: id, ...capsFor(id) }));
+          .map((id) => buildPiModelEntry(id, capsFor(id)));
       } else if (hasModelField(tool.id)) payload.model = selectedModel;
 
       const res = await fetch(statusEndpoint, {
@@ -190,12 +180,45 @@ export default function GenericCliToolCard({ tool, isExpanded, onToggle, baseUrl
     setModelCaps((prev) => ({
       ...prev,
       [modelId]: {
-        ...PI_DEFAULT_CAPS,
-        ...configCaps[modelId],
-        ...prev[modelId],
+        ...piModelCaps({ ...configCaps[modelId], ...prev[modelId] }),
         [key]: sanitizeCap(value, PI_DEFAULT_CAPS[key], PI_CAP_LIMITS[key]),
       },
     }));
+  };
+
+  const setModelInput = (modelId, mode) => {
+    setModelCaps((prev) => ({
+      ...prev,
+      [modelId]: {
+        ...piModelCaps({ ...configCaps[modelId], ...prev[modelId] }),
+        input: mode === "text+image" ? ["text", "image"] : ["text"],
+      },
+    }));
+  };
+
+  const setModelReasoning = (modelId, enabled) => {
+    setModelCaps((prev) => ({
+      ...prev,
+      [modelId]: {
+        ...piModelCaps({ ...configCaps[modelId], ...prev[modelId] }),
+        reasoning: enabled,
+      },
+    }));
+  };
+
+  const toggleThinkingLevel = (modelId, level) => {
+    setModelCaps((prev) => {
+      const current = piModelCaps({ ...configCaps[modelId], ...prev[modelId] });
+      const active = current.thinkingLevels ?? PI_DEFAULT_THINKING_LEVELS;
+      const next = active.includes(level) ? active.filter((l) => l !== level) : [...active, level];
+      return {
+        ...prev,
+        [modelId]: {
+          ...current,
+          thinkingLevels: PI_THINKING_LEVELS.filter((l) => next.includes(l)),
+        },
+      };
+    });
   };
 
   const handleReset = async () => {
@@ -222,7 +245,7 @@ export default function GenericCliToolCard({ tool, isExpanded, onToggle, baseUrl
     const model = selectedModel || "provider/model-id";
 
     if (isMultiModel(tool.id)) {
-      const models = (selectedModels.length > 0 ? selectedModels : [model]).map((id) => ({ id, name: id, ...capsFor(id) }));
+      const models = (selectedModels.length > 0 ? selectedModels : [model]).map((id) => buildPiModelEntry(id, capsFor(id)));
       return [{ filename: configFile, content: JSON.stringify({ providers: { "9router": { baseUrl: url, apiKey: keyToUse, api: "openai-completions", models } } }, null, 2) }];
     }
 
@@ -322,7 +345,7 @@ export default function GenericCliToolCard({ tool, isExpanded, onToggle, baseUrl
                 </div>
 
                 {currentBaseUrl && (
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
                     <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">Current</span>
                     <span className="material-symbols-outlined hidden text-text-muted text-[14px] sm:inline">arrow_forward</span>
                     <span className="min-w-0 truncate rounded bg-surface/40 px-2 py-2 text-xs text-text-muted sm:py-1.5">
@@ -331,7 +354,7 @@ export default function GenericCliToolCard({ tool, isExpanded, onToggle, baseUrl
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
                   <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">API Key</span>
                   <span className="material-symbols-outlined hidden text-text-muted text-[14px] sm:inline">arrow_forward</span>
                   <ApiKeySelect value={selectedApiKey} onChange={setSelectedApiKey} apiKeys={apiKeys} cloudEnabled={cloudEnabled} />
@@ -361,9 +384,48 @@ export default function GenericCliToolCard({ tool, isExpanded, onToggle, baseUrl
                                     <option key={n} value={n}>{formatTokens(n)} out</option>
                                   ))}
                                 </select>
+                                <select
+                                  value={piInputHasImage(caps) ? "text+image" : "text"}
+                                  onChange={(e) => setModelInput(modelId, e.target.value)}
+                                  title="Model input"
+                                  className="shrink-0 rounded border border-border bg-surface px-1 py-0.5 text-[11px] focus:outline-none focus:ring-1 focus:ring-primary/50"
+                                >
+                                  <option value="text">Text</option>
+                                  <option value="text+image">Text+Vision</option>
+                                </select>
+                                <select
+                                  value={caps.reasoning ? "on" : "off"}
+                                  onChange={(e) => setModelReasoning(modelId, e.target.value === "on")}
+                                  title="Thinking support"
+                                  className="shrink-0 rounded border border-border bg-surface px-1 py-0.5 text-[11px] focus:outline-none focus:ring-1 focus:ring-primary/50"
+                                >
+                                  <option value="off">No thinking</option>
+                                  <option value="on">Thinking</option>
+                                </select>
                                 <button type="button" onClick={() => setModelsOverride(selectedModels.filter((entry) => entry !== modelId))} aria-label={`Remove ${modelId}`} className="text-text-muted hover:text-red-500 rounded p-0.5">
                                   <span className="material-symbols-outlined text-[12px]">close</span>
                                 </button>
+                                {caps.reasoning && (
+                                  <span className="flex w-full flex-wrap items-center gap-1 border-t border-border/60 pt-1">
+                                    <span className="text-[10px] text-text-muted">Levels</span>
+                                    {PI_THINKING_LEVELS.map((level) => {
+                                      const enabled = (caps.thinkingLevels ?? PI_DEFAULT_THINKING_LEVELS).includes(level);
+                                      return (
+                                        <button
+                                          key={level}
+                                          type="button"
+                                          onClick={() => toggleThinkingLevel(modelId, level)}
+                                          title={enabled ? `${level}: supported` : `${level}: unsupported`}
+                                          className={`rounded border px-1 py-0.5 text-[10px] ${
+                                            enabled ? "border-primary text-primary" : "border-border text-text-muted hover:text-text-main"
+                                          }`}
+                                        >
+                                          {level}
+                                        </button>
+                                      );
+                                    })}
+                                  </span>
+                                )}
                               </div>
                             );
                           })
