@@ -1,4 +1,4 @@
-import { isValidApiKey, extractApiKey, isProviderAllowed, isComboAllowed, isKindAllowed } from "@/sse/services/auth.js";
+import { authorizeModalityRequest, isValidApiKey, extractApiKey, isProviderAllowed, isComboAllowed, isKindAllowed } from "@/sse/services/auth.js";
 import { getSettings } from "@/lib/localDb";
 import { stripComboPrefix } from "open-sse/services/combo.js";
 import { buildModelsList } from "@/sse/services/allowedModels.js";
@@ -38,23 +38,14 @@ export async function GET(request) {
     const skipDynamicFetch = request?.headers?.get(INTERNAL_MODELS_FETCH_HEADER) === "1";
 
     const settings = await getSettings();
-    let apiKeyInfo = null;
-    if (settings.requireApiKey) {
-      const apiKey = extractApiKey(request);
-      if (!apiKey) {
-        return Response.json(
-          { error: { message: "Missing API key", type: "authentication_error" } },
-          { status: 401, headers: { "Access-Control-Allow-Origin": "*" } }
-        );
-      }
-      apiKeyInfo = await isValidApiKey(apiKey);
-      if (!apiKeyInfo) {
-        return Response.json(
-          { error: { message: "Invalid API key", type: "authentication_error" } },
-          { status: 401, headers: { "Access-Control-Allow-Origin": "*" } }
-        );
-      }
-    }
+    const auth = await authorizeModalityRequest(request, {
+      allowInternal: true,
+      settings,
+      corsHeaders: { "Access-Control-Allow-Origin": "*" },
+      validateKey: (apiKey) => isValidApiKey(apiKey),
+    });
+    if (auth.error) return auth.error;
+    const { apiKeyInfo } = auth;
 
     let data = await buildModelsList([LLM_KIND], { skipDynamicFetch });
 

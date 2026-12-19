@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readBoundedJson } from "../utils/boundedBody.js";
 
 import {
+  authorizeModalityRequest,
   getProviderCredentials,
   markAccountUnavailable,
   clearAccountError,
@@ -153,24 +154,11 @@ export async function handleChat(request, clientRawRequest = null) {
     log.debug("AUTH", "No API key provided (local mode)");
   }
 
-  // Enforce API key if enabled in settings
+  // Shared auth + key-limit gate (kind checked after missing-model 400 to preserve contract)
   const settings = await getSettings();
-  let apiKeyInfo = null;
-  // Trusted internal (dashboard/CLI) requests act as the local owner — bypass ACL.
-  const trustedInternal = await isTrustedInternalRequest(request);
-  if (!trustedInternal && settings.requireApiKey) {
-    if (!apiKey) {
-      log.warn("AUTH", "Missing API key (requireApiKey=true)");
-      return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    }
-    apiKeyInfo = await isValidApiKey(apiKey);
-    if (!apiKeyInfo) {
-      log.warn("AUTH", "Invalid API key (requireApiKey=true)");
-      return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
-    }
-    const limitDenied = await checkKeyLimits(apiKeyInfo);
-    if (limitDenied) return limitDenied;
-  }
+  const auth = await authorizeModalityRequest(request, { allowInternal: true, settings, apiKey });
+  if (auth.error) return auth.error;
+  const { apiKeyInfo } = auth;
 
   const sessionScope = tenantSessionScope(apiKeyInfo, apiKey);
 
@@ -213,68 +201,76 @@ export async function handleChat(request, clientRawRequest = null) {
   // Check if model is a combo (has multiple models with fallback)
   const comboModels = await getComboModels(modelStr);
   if (comboModels) {
-    // ACL: check if this combo is allowed for this API key
-    if (!isComboAllowed(apiKeyInfo, modelStr)) {
-      log.warn("AUTH", `Combo "${modelStr}" not allowed for API key`);
-      return errorResponse(HTTP_STATUS.FORBIDDEN, `Combo "${modelStr}" is not allowed for this API key`);
-    }
-    // Check for combo-specific strategy first, fallback to global
-    const comboStrategies = settings.comboStrategies || {};
-    const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
-    const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
-
-    if (comboStrategy === "fusion") {
-      log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
-      return handleFusionChat({
-        body,
-        models: comboModels,
-        handleSingleModel: (b, m, isPanel) => {
-          let cleanRawReq = clientRawRequest;
-          if (isPanel && clientRawRequest) {
-            const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
-            cleanRawReq = { ...clientRawRequest, body: cleanBody };
-          }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, apiKeyInfo, { clientBodyBytes: requestBytes });
-        },
-        log,
-        comboName: modelStr,
-        judgeModel: comboStrategies[modelStr]?.judgeModel,
-        tuning: comboStrategies[modelStr]?.fusionTuning,
-      });
-    }
-
-    const comboStickyLimit = settings.comboStickyRoundRobinLimit;
-    const comboCfg = comboStrategies[modelStr] || {};
-    log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-    return handleComboChat({
-      body,
-      models: comboModels,
-      handleSingleModel: (b, m, opts) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, apiKeyInfo, { ...opts, clientBodyBytes: requestBytes }),
-      log,
-      comboName: modelStr,
-      comboStrategy,
-      comboStickyLimit,
-      signal: request?.signal ?? null,
-      timeoutMs: comboStrategies[modelStr]?.targetTimeoutMs ?? null,
-      queueDepth: comboStrategies[modelStr]?.queueDepth ?? null,
-      sessionId: sessionId ? `${sessionScope}:${sessionId}` : null,
-      smartPolicy: comboCfg.smartPolicy || "smart",
-      sessionSticky: comboCfg.sessionSticky !== false,
-      confidenceThreshold: typeof comboCfg.confidenceThreshold === "number" ? comboCfg.confidenceThreshold : 0.8,
-      resolveSmartChoice: comboStrategy === "smart"
-        ? (b, m) => resolveSmartChoice({
-            body: b,
-            models: m,
-            routerModel: comboCfg.routerModel,
-            log,
-            apiKeyInfo,
-          })
-        : null,
+    return dispatchComboRequest({
+      body, modelStr, comboModels, settings, clientRawRequest, request, apiKey, apiKeyInfo, clientBodyBytes: requestBytes, sessionId,
     });
   }
 
   // Single model request
   return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, apiKeyInfo, { clientBodyBytes: requestBytes });
+}
+
+/**
+ * Shared combo/fusion dispatch for top-level and nested combo expansion.
+ * Always enforces `isComboAllowed` before expanding nested combos.
+ */
+function dispatchComboRequest({ body, modelStr, comboModels, settings, clientRawRequest, request, apiKey, apiKeyInfo, clientBodyBytes, sessionId }) {
+  if (!isComboAllowed(apiKeyInfo, modelStr)) {
+    log.warn("AUTH", `Combo "${modelStr}" not allowed for API key`);
+    return errorResponse(HTTP_STATUS.FORBIDDEN, `Combo "${modelStr}" is not allowed for this API key`);
+  }
+  const comboStrategies = settings.comboStrategies || {};
+  const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
+  const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
+
+  if (comboStrategy === "fusion") {
+    log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
+    return handleFusionChat({
+      body,
+      models: comboModels,
+      handleSingleModel: (b, m, isPanel) => {
+        let cleanRawReq = clientRawRequest;
+        if (isPanel && clientRawRequest) {
+          const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
+          cleanRawReq = { ...clientRawRequest, body: cleanBody };
+        }
+        return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, apiKeyInfo, { clientBodyBytes });
+      },
+      log,
+      comboName: modelStr,
+      judgeModel: comboStrategies[modelStr]?.judgeModel,
+      tuning: comboStrategies[modelStr]?.fusionTuning,
+    });
+  }
+
+  const comboStickyLimit = settings.comboStickyRoundRobinLimit;
+  const comboCfg = comboStrategies[modelStr] || {};
+  log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
+  return handleComboChat({
+    body,
+    models: comboModels,
+    handleSingleModel: (b, m, opts) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, apiKeyInfo, { ...opts, clientBodyBytes }),
+    log,
+    comboName: modelStr,
+    comboStrategy,
+    comboStickyLimit,
+    signal: request?.signal ?? null,
+    timeoutMs: comboStrategies[modelStr]?.targetTimeoutMs ?? null,
+    queueDepth: comboStrategies[modelStr]?.queueDepth ?? null,
+    sessionId: sessionId ? `${tenantSessionScope(apiKeyInfo, apiKey)}:${sessionId}` : null,
+    smartPolicy: comboCfg.smartPolicy || "smart",
+    sessionSticky: comboCfg.sessionSticky !== false,
+    confidenceThreshold: typeof comboCfg.confidenceThreshold === "number" ? comboCfg.confidenceThreshold : 0.8,
+    resolveSmartChoice: comboStrategy === "smart"
+      ? (b, m) => resolveSmartChoice({
+          body: b,
+          models: m,
+          routerModel: comboCfg.routerModel,
+          log,
+          apiKeyInfo,
+        })
+      : null,
+  });
 }
 
 /**
@@ -293,60 +289,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     const comboModels = await getComboModels(modelStr);
     if (comboModels) {
       const chatSettings = await getSettings();
-      // Check for combo-specific strategy first, fallback to global
-      const comboStrategies = chatSettings.comboStrategies || {};
-      const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
-      const comboStrategy = comboSpecificStrategy || chatSettings.comboStrategy || "fallback";
-
-      if (comboStrategy === "fusion") {
-        log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
-        return handleFusionChat({
-          body,
-          models: comboModels,
-          handleSingleModel: (b, m, isPanel) => {
-            let cleanRawReq = clientRawRequest;
-            if (isPanel && clientRawRequest) {
-              const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
-              cleanRawReq = { ...clientRawRequest, body: cleanBody };
-            }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, apiKeyInfo, { clientBodyBytes });
-          },
-          log,
-          comboName: modelStr,
-          judgeModel: comboStrategies[modelStr]?.judgeModel,
-          tuning: comboStrategies[modelStr]?.fusionTuning,
-        });
-      }
-
-      const comboStickyLimit = chatSettings.comboStickyRoundRobinLimit;
-      const comboCfg = comboStrategies[modelStr] || {};
       const nestedSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
-      const nestedSessionId = nestedSession?.sessionId || null;
-      log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-      return handleComboChat({
-        body,
-        models: comboModels,
-        handleSingleModel: (b, m, opts) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, apiKeyInfo, { ...opts, clientBodyBytes }),
-        log,
-        comboName: modelStr,
-        comboStrategy,
-        comboStickyLimit,
-        signal: request?.signal ?? null,
-        timeoutMs: comboStrategies[modelStr]?.targetTimeoutMs ?? null,
-        queueDepth: comboStrategies[modelStr]?.queueDepth ?? null,
-        sessionId: nestedSessionId ? `${tenantSessionScope(apiKeyInfo, apiKey)}:${nestedSessionId}` : null,
-        smartPolicy: comboCfg.smartPolicy || "smart",
-        sessionSticky: comboCfg.sessionSticky !== false,
-        confidenceThreshold: typeof comboCfg.confidenceThreshold === "number" ? comboCfg.confidenceThreshold : 0.8,
-        resolveSmartChoice: comboStrategy === "smart"
-          ? (b, m) => resolveSmartChoice({
-              body: b,
-              models: m,
-              routerModel: comboCfg.routerModel,
-              log,
-              apiKeyInfo,
-            })
-          : null,
+      return dispatchComboRequest({
+        body, modelStr, comboModels, settings: chatSettings, clientRawRequest, request, apiKey, apiKeyInfo, clientBodyBytes,
+        sessionId: nestedSession?.sessionId || null,
       });
     }
     log.warn("CHAT", "Invalid model format", { model: modelStr });

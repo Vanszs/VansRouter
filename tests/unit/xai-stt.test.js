@@ -7,6 +7,7 @@ const { getCredentials, markUnavailable, proxyFetch } = vi.hoisted(() => ({
 vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({ requireApiKey: false }), getCustomModels: async () => [] }));
 const isProviderAllowedMock = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/sse/services/auth.js", () => ({
+  authorizeModalityRequest: async () => ({ apiKey: null, apiKeyInfo: null, settings: { requireApiKey: false }, trustedInternal: true }),
   extractApiKey: vi.fn(), isValidApiKey: vi.fn(), getProviderCredentials: getCredentials,
   markAccountUnavailable: markUnavailable, clearAccountError: vi.fn(),
   isTrustedInternalRequest: async () => true,

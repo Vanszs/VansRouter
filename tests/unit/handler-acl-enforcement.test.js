@@ -59,6 +59,23 @@ const mocks = vi.hoisted(() => ({
 
 // ── Register mocks ───────────────────────────────────────────────────
 vi.mock("@/sse/services/auth.js", () => ({
+  authorizeModalityRequest: vi.fn(async (req, { kind, kindLabel, allowInternal = true, settings, apiKey } = {}) => {
+    const resolvedSettings = settings || await mocks.getSettings();
+    const resolvedKey = apiKey === undefined ? mocks.extractApiKey(req) : apiKey;
+    let apiKeyInfo = null;
+    const trustedInternal = allowInternal ? await mocks.isTrustedInternalRequest(req) : false;
+    if (!trustedInternal && resolvedSettings.requireApiKey) {
+      if (!resolvedKey) return { error: new Response(JSON.stringify({ error: { message: "Missing API key" } }), { status: 401 }) };
+      apiKeyInfo = await mocks.isValidApiKey(resolvedKey);
+      if (!apiKeyInfo) return { error: new Response(JSON.stringify({ error: { message: "Invalid API key" } }), { status: 401 }) };
+      const denied = await mocks.checkKeyLimits(apiKeyInfo);
+      if (denied) return { error: denied };
+    }
+    if (kind && !mocks.isKindAllowed(apiKeyInfo, kind)) {
+      return { error: new Response(JSON.stringify({ error: { message: `${kindLabel || kind} are not allowed for this API key` } }), { status: 403 }) };
+    }
+    return { apiKey: resolvedKey, apiKeyInfo, settings: resolvedSettings, trustedInternal };
+  }),
   extractApiKey: mocks.extractApiKey,
   isValidApiKey: mocks.isValidApiKey,
   isProviderAllowed: mocks.isProviderAllowed,
@@ -73,6 +90,23 @@ vi.mock("@/sse/services/auth.js", () => ({
 
 // Also mock relative import path used by the handlers
 vi.mock("../../src/sse/services/auth.js", () => ({
+  authorizeModalityRequest: vi.fn(async (req, { kind, kindLabel, allowInternal = true, settings, apiKey } = {}) => {
+    const resolvedSettings = settings || await mocks.getSettings();
+    const resolvedKey = apiKey === undefined ? mocks.extractApiKey(req) : apiKey;
+    let apiKeyInfo = null;
+    const trustedInternal = allowInternal ? await mocks.isTrustedInternalRequest(req) : false;
+    if (!trustedInternal && resolvedSettings.requireApiKey) {
+      if (!resolvedKey) return { error: new Response(JSON.stringify({ error: { message: "Missing API key" } }), { status: 401 }) };
+      apiKeyInfo = await mocks.isValidApiKey(resolvedKey);
+      if (!apiKeyInfo) return { error: new Response(JSON.stringify({ error: { message: "Invalid API key" } }), { status: 401 }) };
+      const denied = await mocks.checkKeyLimits(apiKeyInfo);
+      if (denied) return { error: denied };
+    }
+    if (kind && !mocks.isKindAllowed(apiKeyInfo, kind)) {
+      return { error: new Response(JSON.stringify({ error: { message: `${kindLabel || kind} are not allowed for this API key` } }), { status: 403 }) };
+    }
+    return { apiKey: resolvedKey, apiKeyInfo, settings: resolvedSettings, trustedInternal };
+  }),
   extractApiKey: mocks.extractApiKey,
   isValidApiKey: mocks.isValidApiKey,
   isProviderAllowed: mocks.isProviderAllowed,

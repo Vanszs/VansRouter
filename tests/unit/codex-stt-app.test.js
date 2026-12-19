@@ -2,7 +2,7 @@ import { it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), refresh: vi.fn(), core: vi.fn(), clear: vi.fn(), mark: vi.fn(), access: vi.fn(), proxy: vi.fn(), providerAllowed: vi.fn(() => true),
 }));
-vi.mock("@/sse/services/auth.js", () => ({ extractApiKey: () => null, isValidApiKey: vi.fn(), getProviderCredentials: mocks.get, clearAccountError: mocks.clear, markAccountUnavailable: mocks.mark, isProviderAllowed: mocks.providerAllowed, isComboAllowed: vi.fn(() => true), isKindAllowed: vi.fn(() => true), isTrustedInternalRequest: vi.fn(async () => false) }));
+vi.mock("@/sse/services/auth.js", () => ({ authorizeModalityRequest: async () => ({ apiKey: null, apiKeyInfo: null, settings: {}, trustedInternal: false }), extractApiKey: () => null, isValidApiKey: vi.fn(), getProviderCredentials: mocks.get, clearAccountError: mocks.clear, markAccountUnavailable: mocks.mark, isProviderAllowed: mocks.providerAllowed, isComboAllowed: vi.fn(() => true), isKindAllowed: vi.fn(() => true), isTrustedInternalRequest: vi.fn(async () => false) }));
 vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({}), getCustomModels: async () => [] }));
 vi.mock("@/sse/services/model.js", () => ({ getModelInfo: async () => ({ provider: "codex", model: "transcribe" }) }));
 vi.mock("@/sse/services/keyAccess.js", () => ({ getKeyAccessContext: async () => ({}), enforceKeyAccessResolved: mocks.access }));

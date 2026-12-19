@@ -607,7 +607,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const executeWithPoolFallback = async (attempt = 0) => {
     let result;
     try {
-      result = await executor.execute({ model, body: translatedBody, stream: upstreamStream, clientRequestedStreaming, credentials, signal: streamController.signal, log, proxyOptions, accountCount });
+      result = await executor.execute({ model, body: translatedBody, stream: upstreamStream, clientRequestedStreaming, credentials, signal: streamController.signal, log, proxyOptions, accountCount, clientTool });
     } catch (error) {
       const errorMaxRetries = Number.isFinite(error?.poolScoped?.maxRetries)
         ? error.poolScoped.maxRetries
@@ -722,7 +722,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
           try { await onCredentialsRefreshed(newCredentials); } catch (e) { log?.warn?.("TOKEN", `onCredentialsRefreshed failed: ${e.message}`); }
         }
         try {
-          const retryResult = await executor.execute({ model, body: translatedBody, stream: upstreamStream, clientRequestedStreaming, credentials, signal: streamController.signal, log, proxyOptions, accountCount });
+          const retryResult = await executor.execute({ model, body: translatedBody, stream: upstreamStream, clientRequestedStreaming, credentials, signal: streamController.signal, log, proxyOptions, accountCount, clientTool });
           if (retryResult.response.ok) {
             providerResponse = retryResult.response;
             providerUrl = retryResult.url;
@@ -801,7 +801,7 @@ const { isContentFilter } = checkFallbackError(statusCode, message);
       log?.warn?.("RETRY", `clinepass returned empty content, retrying once after 2s`);
       await new Promise(r => setTimeout(r, 2000));
       try {
-        const retry = await executor.execute({ model, body: translatedBody, stream: false, credentials, signal: streamController.signal, log, proxyOptions });
+        const retry = await executor.execute({ model, body: translatedBody, stream: false, credentials, signal: streamController.signal, log, proxyOptions, clientTool });
         if (retry?.response?.ok) {
           providerResponse = retry.response;
           result = await handleNonStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat || targetFormat, reqLogger, toolNameMap, trackDone, appendLog });

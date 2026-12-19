@@ -1,13 +1,10 @@
 import { readBoundedJson } from "../utils/boundedBody.js";
 import {
+  authorizeModalityRequest,
   getProviderCredentials,
   markAccountUnavailable,
   clearAccountError,
-  extractApiKey,
-  isValidApiKey,
   isProviderAllowed,
-  isKindAllowed,
-  isTrustedInternalRequest,
 } from "../services/auth.js";
 import {
   isProviderFullyBlocked,
@@ -53,39 +50,19 @@ export async function handleEmbeddings(request) {
 
   log.request("POST", `${url.pathname} | ${modelStr}`);
 
-  // Log API key (masked)
-  const apiKey = extractApiKey(request);
+  const auth = await authorizeModalityRequest(request, { kind: "embedding", kindLabel: "Embedding requests", allowInternal: true });
+  if (auth.error) return auth.error;
+  const { apiKey, apiKeyInfo, settings } = auth;
+
   if (apiKey) {
     log.debug("AUTH", `API Key: ${log.maskKey(apiKey)}`);
   } else {
     log.debug("AUTH", "No API key provided (local mode)");
   }
 
-  // Enforce API key if enabled in settings
-  const settings = await getSettings();
-  let apiKeyInfo = null;
-  // Trusted internal (dashboard/CLI) requests act as the local owner — bypass ACL.
-  const trustedInternal = await isTrustedInternalRequest(request);
-  if (!trustedInternal && settings.requireApiKey) {
-    if (!apiKey) {
-      log.warn("AUTH", "Missing API key (requireApiKey=true)");
-      return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    }
-    apiKeyInfo = await isValidApiKey(apiKey);
-    if (!apiKeyInfo) {
-      log.warn("AUTH", "Invalid API key (requireApiKey=true)");
-      return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
-    }
-  }
-
   if (!modelStr) {
     log.warn("EMBEDDINGS", "Missing model");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
-  }
-
-  if (!isKindAllowed(apiKeyInfo, "embedding")) {
-    log.warn("AUTH", "Embedding kind not allowed for API key");
-    return errorResponse(HTTP_STATUS.FORBIDDEN, "Embedding requests are not allowed for this API key");
   }
 
   if (!body.input) {

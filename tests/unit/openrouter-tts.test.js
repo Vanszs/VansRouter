@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({ requireApiKey: false }) }));
 vi.mock("@/sse/services/auth.js", () => ({
+  authorizeModalityRequest: async () => ({ apiKey: null, apiKeyInfo: null, settings: { requireApiKey: false }, trustedInternal: false }),
   extractApiKey: vi.fn(),
   isValidApiKey: vi.fn(),
   isTrustedInternalRequest: vi.fn(() => false),

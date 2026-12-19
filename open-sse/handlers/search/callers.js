@@ -30,7 +30,9 @@
  */
 
 import { buildExaBody } from "./exa.js";
-import { assertPublicUrl } from "../../../src/shared/utils/ssrfGuard.js";
+import { getProviderSetting, resolveProviderBaseUrl } from "./requestHelpers.js";
+
+export { getProviderSetting };
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -47,51 +49,15 @@ export function parseDomainFilter(domainFilter) {
 }
 
 /**
- * Read string setting from providerOptions first, then providerSpecificData.
- * @param {SearchRequestParams} params
- * @param {string} key
- * @returns {string|undefined}
- */
-export function getProviderSetting(params, key) {
-  const fromOptions = params.providerOptions?.[key];
-  if (typeof fromOptions === "string" && fromOptions.trim().length > 0) {
-    return fromOptions.trim();
-  }
-  const fromProviderData = params.providerSpecificData?.[key];
-  if (typeof fromProviderData === "string" && fromProviderData.trim().length > 0) {
-    return fromProviderData.trim();
-  }
-  return undefined;
-}
-
-/**
- * Resolve base URL with optional override from providerOptions.baseUrl.
- *
- * The override is client-controlled and therefore SSRF-hardened: only public
- * http(s) URLs are accepted (internal/private/loopback/metadata addresses are
- * rejected via assertPublicUrl). The provider's own configured baseUrl is
- * trusted as-is (admin-controlled).
- *
+ * Resolve base URL via shared helper (disables client overrides when token is attached).
  * @param {SearchProviderConfig} config
  * @param {SearchRequestParams} params
- * @returns {string}
+ * @param {{allowOverride?: boolean}} [options]
+ * @returns {Promise<string>}
  */
-export async function resolveBaseUrl(config, params) {
-  const override = getProviderSetting(params, "baseUrl");
-  if (override) {
-    // SSRF guard: client-supplied base URLs must be public http(s) only.
-    let parsed;
-    try {
-      parsed = new URL(override);
-    } catch {
-      throw new Error(`Invalid baseUrl: ${override}`);
-    }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error(`Invalid baseUrl protocol: ${parsed.protocol}`);
-    }
-    await assertPublicUrl(override);
-  }
-  return (override || config.baseUrl).replace(/\/+$/, "");
+export async function resolveBaseUrl(config, params, options) {
+  const allowOverride = options?.allowOverride ?? !params?.token;
+  return resolveProviderBaseUrl(config, params, { allowOverride });
 }
 
 /**

@@ -137,15 +137,34 @@ export async function updateSettings(updates) {
     const row = db.get(`SELECT data FROM settings WHERE id = 1`);
     const current = row ? parseJson(row.data, {}) : {};
     next = { ...current, ...updates };
+    // Legacy callers passing customPromptConfig: null must not wipe saved presets.
+    const existingPresets = Array.isArray(current.customPromptConfig?.presets) ? current.customPromptConfig.presets : [];
+    if (Object.prototype.hasOwnProperty.call(updates, "customPromptConfig") && updates.customPromptConfig === null && existingPresets.length > 0) {
+      next.customPromptConfig = { ...current.customPromptConfig, active: "" };
+    }
     // Legacy clients edit only the active preset's system text, never its pairs.
     if (typeof updates.customPrompt === "string" && !updates.customPromptConfig) {
-      const config = current.customPromptConfig;
-      const active = config?.presets?.find(p => p.name === config.active);
+      const config = next.customPromptConfig && Array.isArray(next.customPromptConfig.presets)
+        ? next.customPromptConfig
+        : current.customPromptConfig;
+      const active = config?.presets?.find(p => p?.name === config.active);
       if (active) {
         next.customPromptConfig = {
           ...config,
-          presets: config.presets.map(p => (p.name === config.active ? { ...p, system: updates.customPrompt } : p)),
+          presets: config.presets.map(p => (p?.name === config.active ? { ...p, system: updates.customPrompt } : p)),
         };
+      } else if (existingPresets.length > 0) {
+        if (updates.customPrompt) {
+          const baseName = "Default";
+          const nextName = existingPresets.some(p => p?.name === baseName) ? `${baseName} (${existingPresets.length + 1})` : baseName;
+          next.customPromptConfig = {
+            ...(config || current.customPromptConfig),
+            active: nextName,
+            presets: [...existingPresets, { name: nextName, system: updates.customPrompt, pairs: [] }],
+          };
+        } else {
+          next.customPromptConfig = { ...(config || current.customPromptConfig), active: "" };
+        }
       } else {
         next.customPromptConfig = legacyPromptConfig(updates.customPrompt);
       }

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/sse/services/auth.js", () => ({
+  authorizeModalityRequest: async () => ({ apiKey: "client-key", apiKeyInfo: null, settings: { requireApiKey: false }, trustedInternal: false }),
   getProviderCredentials: async (_provider, excludeConnectionIds) =>
     mocks.connections.find((c) => !excludeConnectionIds.has(c.connectionId)) || null,
   markAccountUnavailable: mocks.markAccountUnavailable,

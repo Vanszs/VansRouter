@@ -1,10 +1,10 @@
 import {
-  extractApiKey, isValidApiKey,
+  authorizeModalityRequest,
   getProviderCredentials, markAccountUnavailable, clearAccountError,
-  isProviderAllowed, isKindAllowed, isTrustedInternalRequest,
+  isProviderAllowed,
 } from "../services/auth.js";
 import { isModelAllowed } from "../services/allowedModels.js";
-import { getSettings, getCustomModels } from "@/lib/localDb";
+import { getCustomModels } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { handleSttCore } from "open-sse/handlers/sttCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -49,23 +49,11 @@ export async function handleStt(request) {
   const modelStr = formData.get("model");
   log.request("POST", `/v1/audio/transcriptions | ${modelStr}`);
 
-  const settings = await getSettings();
-  let apiKeyInfo = null;
-  const trustedInternal = await isTrustedInternalRequest(request);
-  if (!trustedInternal && settings.requireApiKey) {
-    const apiKey = extractApiKey(request);
-    if (!apiKey) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    apiKeyInfo = await isValidApiKey(apiKey);
-    if (!apiKeyInfo) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
-  }
+  const auth = await authorizeModalityRequest(request, { kind: "stt", kindLabel: "STT requests", allowInternal: true });
+  if (auth.error) return auth.error;
+  const { apiKeyInfo } = auth;
 
   if (!modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
-
-  // ACL: check if STT kind is allowed for this API key
-  if (!isKindAllowed(apiKeyInfo, "stt")) {
-    log.warn("AUTH", "STT kind not allowed for API key");
-    return errorResponse(HTTP_STATUS.FORBIDDEN, "STT requests are not allowed for this API key");
-  }
 
   if (!formData.get("file")) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: file");
 

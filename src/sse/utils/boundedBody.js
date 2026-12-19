@@ -6,7 +6,7 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 // the running byte count stops the bytes themselves from piling up in heap.
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 
-function maxBodyBytes(limit) {
+export function maxBodyBytes(limit) {
   return limit
     || parseInt(process.env.VANSROUTER_MAX_BODY_BYTES || process.env.NINEROUTER_MAX_BODY_BYTES || "", 10)
     || DEFAULT_MAX_BYTES;
@@ -17,6 +17,40 @@ function tooLarge(bytes, max) {
     HTTP_STATUS.PAYLOAD_TOO_LARGE,
     `Request body too large (${bytes} bytes, limit ${max}). Raise NINEROUTER_MAX_BODY_BYTES to accept it.`
   );
+}
+
+/**
+ * Read request body as raw bytes with a byte ceiling.
+ * Returns { buffer, bytes } on success, or { error } holding a 413/400 Response.
+ */
+export async function readBoundedBytes(request, limit) {
+  const max = maxBodyBytes(limit);
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > max) return { error: tooLarge(declared, max) };
+
+  const reader = request.body?.getReader();
+  if (!reader) return { buffer: Buffer.alloc(0), bytes: 0 };
+
+  const chunks = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > max) {
+        await reader.cancel().catch(() => {});
+        return { error: tooLarge(bytes, max) };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { error: errorResponse(HTTP_STATUS.BAD_REQUEST, "Failed to read request body") };
+  } finally {
+    try { reader.releaseLock(); } catch { /* already cancelled */ }
+  }
+
+  return { buffer: Buffer.concat(chunks), bytes };
 }
 
 // ponytail: the whole body is still buffered per request (it must be parsed as one JSON
