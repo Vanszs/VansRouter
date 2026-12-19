@@ -18,4 +18,7 @@ export const DEVICE_CODE_OAUTH_PROVIDERS = [
   "nous",
   "minimax-code",
   "minimax-code-global",
+  "opencode-go",
+  "opencode-zen",
+  "opendesign-go",
 ];

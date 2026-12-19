@@ -13,7 +13,7 @@ function nonceFromChallenge(codeChallenge) {
   return createHash("sha256").update(`nonce:${codeChallenge}`).digest("base64url");
 }
 
-// Random OIDC nonce per attempt, keyed by state so the exchange can verify it.
+// OIDC nonce per attempt, keyed by state so the exchange can verify it.
 const NONCE_TTL_MS = 10 * 60 * 1000;
 const pendingNonces = new Map();
 
@@ -30,11 +30,6 @@ function takeNonce(state) {
   if (entry) pendingNonces.delete(state);
   return entry?.nonce || null;
 }
-
-// Google re-issues a refresh token (and re-grants the plan scope) only with
-// fresh consent. Ask for it after a short grant; omit it otherwise so a browser
-// that is already signed in goes straight back to the app.
-let reconsent = { required: false, email: null };
 
 // ID token arrives over TLS straight from the token endpoint, so only claims are checked (OIDC Core §3.1.3.7)
 function verifyIdToken(idToken, clientId, nonce) {
@@ -61,8 +56,11 @@ const googleAiPlan = {
     const nonce = randomBytes(32).toString("base64url");
     rememberNonce(state, nonce);
     // Re-login replacing an existing grant must always come back with a fresh
-    // refresh token, so it asks consent up front instead of failing once.
-    const forceConsent = reconsent.required || meta.forceConsent === "1" || meta.forceConsent === true;
+    // refresh token, so callers pass forceConsent/loginHint per attempt via meta.
+    const forceConsent = meta.forceConsent === "1" || meta.forceConsent === true;
+    const loginHint = typeof meta.loginHint === "string" && meta.loginHint.trim()
+      ? meta.loginHint.trim()
+      : null;
     const params = new URLSearchParams({
       client_id: config.clientId,
       redirect_uri: redirectUri,
@@ -76,7 +74,9 @@ const googleAiPlan = {
     });
     if (forceConsent) {
       params.set("prompt", "consent");
-      if (reconsent.email) params.set("login_hint", reconsent.email);
+    }
+    if (loginHint) {
+      params.set("login_hint", loginHint);
     }
     return `${config.authorizeUrl}?${params.toString()}`;
   },
@@ -92,14 +92,11 @@ const googleAiPlan = {
     const identity = verifyIdToken(tokens.id_token, config.clientId, nonce);
 
     if (!tokens.refresh_token) {
-      reconsent = { required: true, email: identity.email };
       throw new Error("Google didn't return a refresh token. Sign in again and approve access.");
     }
     if (!String(tokens.scope || "").split(" ").includes(GOOGLE_AI_PLAN_QUOTA_SCOPE)) {
-      reconsent = { required: true, email: identity.email };
       throw new Error("Google didn't grant access to your Google AI plan. Sign in again and approve access.");
     }
-    reconsent = { required: false, email: null };
 
     // Refresh once right away so a bad key or proof fails now instead of an hour later
     const refreshed = await refreshGoogleAiPlanToken({

@@ -38,14 +38,6 @@ export default {
     quirks: { requiresInlineImages: true },
     reasoningInject: { scope: "all" },
   },
-  serviceKinds: ["llm", "systemone"],
-  systemoneConfig: {
-    baseUrl: "https://opencode.ai/zen/v1/systemone",
-    headers: {
-      "x-opencode-client": "cli",
-      "User-Agent": "opencode/latest/2.0.29/cli",
-    },
-  },
   models: [
     { id: "beam-free", name: "Beam Free" },
     // A decision model, not a chat model: it is served through the

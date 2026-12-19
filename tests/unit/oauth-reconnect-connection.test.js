@@ -17,7 +17,10 @@ vi.mock("next/server", () => ({
 }));
 
 vi.mock("@/lib/oauth/providers", () => ({
-  getProvider: vi.fn(),
+  getProvider: vi.fn((id) => ({
+    flowType: id === "github" ? "device_code" : "authorization_code_pkce",
+    pkce: false,
+  })),
   generateAuthData: vi.fn(),
   exchangeTokens: vi.fn(async () => ({
     accessToken: "new-access",

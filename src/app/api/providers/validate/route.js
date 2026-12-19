@@ -18,7 +18,7 @@ import { normalizeProviderId } from "@/lib/providerNormalization";
 import { cleanCookie } from "open-sse/utils/cookie.js";
 import { validateMuseSparkConnection } from "open-sse/executors/muse-spark-web.js";
 import { validateAgentRouterConnection } from "open-sse/executors/agentrouter.js";
-import { deriveValidateUrl } from "open-sse/providers/schema.js";
+import { probeRegistryProvider } from "@/app/api/providers/[id]/test/testUtils";
 import { ANTHROPIC_API_VERSION } from "open-sse/providers/shared.js";
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
@@ -685,45 +685,13 @@ export async function POST(request) {
         }
 
         default: {
-          // Generic probe from the registry transport. Registry metadata is the
-          // canonical provider contract; do not require a second legacy config entry.
-          const cfg = PROVIDERS[provider];
-          if (!cfg || !cfg.baseUrl) {
+          // Generic probe from the registry transport, shared with testUtils.js.
+          const probed = await probeRegistryProvider(provider, apiKey);
+          if (!probed) {
             return NextResponse.json({ error: "Provider validation not supported" }, { status: 400 });
           }
-          if (cfg.noAuth) {
-            isValid = true;
-            break;
-          }
-          // Build auth headers based on registry metadata (default: bearer).
-          const headers = { "Content-Type": "application/json", ...(cfg.headers || {}) };
-          // Mirror executors/default.js setAuth: registry auth block wins, Bearer default.
-          if (cfg.auth?.header) {
-            headers[cfg.auth.header] = cfg.auth.scheme === "bearer" ? `Bearer ${apiKey}` : apiKey;
-          } else {
-            headers["Authorization"] = `Bearer ${apiKey}`;
-          }
-          // Prefer an explicit registry validation URL; derive the common path otherwise.
-          const modelsUrl = deriveValidateUrl(cfg);
-          let probeOk = null;
-          try {
-            const probeRes = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(8000) });
-            if (probeRes.status === 401 || probeRes.status === 403) probeOk = false;
-            else if (probeRes.ok) probeOk = true;
-          } catch { /* fallback to chat */ }
-          if (probeOk !== null) {
-            isValid = probeOk;
-            break;
-          }
-          // Fallback: minimal chat probe
-          const defaultModel = getDefaultModel(provider) || "test";
-          const chatRes = await fetch(cfg.baseUrl, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({ model: defaultModel, messages: [{ role: "user", content: "ping" }], max_tokens: 1 }),
-            signal: AbortSignal.timeout(10000),
-          });
-          isValid = chatRes.status !== 401 && chatRes.status !== 403;
+          isValid = probed.valid;
+          if (!isValid && probed.error) error = probed.error;
           break;
         }
       }

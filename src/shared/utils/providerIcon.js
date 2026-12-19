@@ -15,6 +15,8 @@ const ICON_ALIASES = {
   "ollama-search": "ollama",
   "minimax-code": "minimax",
   "minimax-code-global": "minimax",
+  "chatgpt": "openai",
+  "opencode-zen": "opencode",
 };
 
 // Runtime only — first 404 remembers id for the whole session
@@ -47,7 +49,31 @@ const PNG_PROVIDERS = new Set([
   "clinepass",
   "freebuff",
   "mmf",
-  "nous"
+  "nous",
+  "agnes",
+  "atria",
+  "bai",
+  "bedrock",
+  "bedrock-xai",
+  "crush",
+  "dahl",
+  "deeprelay",
+  "desearch",
+  "forge",
+  "google-ai-plan",
+  "longcat",
+  "muse",
+  "nace",
+  "omp",
+  "opendesign-go",
+  "qwencloud",
+  "reka",
+  "sensenova",
+  "sensenova-intl",
+  "synthetic",
+  "tinyfish",
+  "v1m",
+  "xquik",
 ]);
 
 /** `/providers/{id}.webp` (or .png) or null when previously failed. */

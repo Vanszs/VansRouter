@@ -77,6 +77,7 @@ export function createMinimaxCodeProvider(site) {
       tokenUrl: `${site.account}/oauth2/token`,
     },
     flowType: "device_code",
+    pkce: true,
 
     async requestDeviceCode(config, codeChallenge) {
       if (!codeChallenge) throw new Error("MiniMax Code sign-in requires a PKCE code challenge");
