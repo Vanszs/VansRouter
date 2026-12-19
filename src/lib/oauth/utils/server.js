@@ -1,6 +1,8 @@
 import http from "http";
 import { URL } from "url";
 import { CODEX_CONFIG } from "../constants/oauth.js";
+import { XAI_CONFIG } from "../constants/xai.js";
+import { CHATGPT_FIXED_PORT } from "open-sse/config/chatgpt.js";
 
 // Loopback origin guard for local callback proxies.
 // Legit OAuth redirects are top-level navigations (no `Origin` header); a cross-site
@@ -124,44 +126,8 @@ export function waitForCallback(timeoutMs = 300000) {
   });
 }
 
-// Singleton proxy server for Codex OAuth callback on fixed port
-let codexProxyServer = null;
-let codexProxyTimeout = null;
-
-const CODEX_PROXY_TIMEOUT_MS = 300000; // 5 minutes
-const CODEX_PORT = CODEX_CONFIG.fixedPort;
-
-// Pending exchange sessions keyed by state — used by server-side exchange mode
-const pendingExchanges = new Map();
-
-/**
- * Register a pending exchange session for server-side mode.
- * Modal client calls this before opening popup.
- */
-export function registerCodexSession({ state, codeVerifier, redirectUri }) {
-  if (!state || !codeVerifier || !redirectUri) return false;
-  pendingExchanges.set(state, {
-    codeVerifier,
-    redirectUri,
-    status: "pending",
-    createdAt: Date.now(),
-  });
-  return true;
-}
-
-/**
- * Read session status (modal polls this).
- */
-export function getCodexSessionStatus(state) {
-  return pendingExchanges.get(state) || null;
-}
-
-/**
- * Clear a session (called after modal consumes status).
- */
-export function clearCodexSession(state) {
-  pendingExchanges.delete(state);
-}
+const CALLBACK_PROXY_TIMEOUT_MS = 300000; // 5 minutes
+const SESSION_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 function escapeHtml(str) {
   return String(str)
@@ -172,7 +138,7 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-function renderCodexResultPage(success, message) {
+function renderResultPage(success, message) {
   const color = success ? "#22c55e" : "#ef4444";
   const icon = success ? "&#10003;" : "&#10007;";
   const title = success ? "Authentication Successful" : "Authentication Failed";
@@ -186,264 +152,187 @@ function renderCodexResultPage(success, message) {
 }
 
 /**
- * Start Codex proxy on fixed port 1455.
- * Mode A (server-side): if any session was registered, proxy auto-exchanges + saves DB.
- * Mode B (channel fallback): if no session, proxy 302 redirects to app port for legacy channel-based flow.
+ * Create a fixed-port loopback callback proxy controller for an OAuth provider.
+ * Mode A (server-side): if a session was registered for `state`, auto-exchange + save DB.
+ * Mode B (channel fallback): otherwise 302 redirect to the app port's /callback route.
  */
-export function startCodexProxy(appPort) {
-  return new Promise((resolve) => {
-    if (codexProxyServer) {
-      resolve({ success: true });
-      return;
+export function createCallbackProxy({ provider, port, timeoutMs = CALLBACK_PROXY_TIMEOUT_MS, sessionTtlMs = SESSION_TTL_MS }) {
+  let proxyServer = null;
+  let proxyTimeout = null;
+  const pendingExchanges = new Map();
+
+  function evictExpiredSessions(now = Date.now()) {
+    for (const [key, entry] of pendingExchanges) {
+      if (now - entry.createdAt > sessionTtlMs) pendingExchanges.delete(key);
     }
+  }
 
-    const server = http.createServer(async (req, res) => {
-      const url = new URL(req.url, "http://localhost");
+  function registerSession({ state, codeVerifier, redirectUri, meta }) {
+    if (!state || !codeVerifier || !redirectUri) return false;
+    evictExpiredSessions();
+    pendingExchanges.set(state, {
+      codeVerifier,
+      redirectUri,
+      ...(meta ? { meta } : {}),
+      status: "pending",
+      createdAt: Date.now(),
+    });
+    return true;
+  }
 
-      if (url.pathname !== "/callback" && url.pathname !== "/auth/callback") {
-        res.writeHead(404);
-        res.end("Not found");
+  function getSessionStatus(state) {
+    evictExpiredSessions();
+    return pendingExchanges.get(state) || null;
+  }
+
+  function clearSession(state) {
+    pendingExchanges.delete(state);
+  }
+
+  function stopProxy() {
+    if (proxyTimeout) {
+      clearTimeout(proxyTimeout);
+      proxyTimeout = null;
+    }
+    if (proxyServer) {
+      proxyServer.close();
+      proxyServer = null;
+    }
+  }
+
+  function startProxy(appPort) {
+    return new Promise((resolve) => {
+      if (proxyServer) {
+        resolve({ success: true });
         return;
       }
 
-      // Anti-CSRF: reject cross-origin fetches (legit redirects send no Origin)
-      if (!isLoopbackOrigin(req.headers.origin)) {
-        res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderCodexResultPage(false, "Cross-origin callback rejected"));
-        return;
-      }
-
-      const code = url.searchParams.get("code");
-      const state = url.searchParams.get("state");
-      const errorParam = url.searchParams.get("error");
-      const session = state ? pendingExchanges.get(state) : null;
-
-      // Mode A: server-side exchange (session registered)
-      if (session) {
-        try {
-          if (errorParam) {
-            throw new Error(url.searchParams.get("error_description") || errorParam);
-          }
-          if (!code) throw new Error("No authorization code received");
-
-          // Lazy import to avoid circular deps
-          const { exchangeTokens } = await import("../providers.js");
-          const { createProviderConnection } = await import("@/models");
-          const tokenData = await exchangeTokens(
-            "codex",
-            code,
-            session.redirectUri,
-            session.codeVerifier,
-            state
-          );
-          const expiresAt = tokenData.expiresIn
-            ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString()
-            : null;
-          const connection = await createProviderConnection({
-            provider: "codex",
-            authType: "oauth",
-            ...tokenData,
-            expiresAt,
-            testStatus: "active",
-          });
-
-          session.status = "done";
-          session.connectionId = connection.id;
-          session.email = connection.email;
-
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          res.end(renderCodexResultPage(true, "You can close this window."));
-        } catch (err) {
-          session.status = "error";
-          session.error = err.message;
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          res.end(renderCodexResultPage(false, err.message));
-        } finally {
-          stopCodexProxy();
+      const server = http.createServer(async (req, res) => {
+        const url = new URL(req.url, "http://localhost");
+        if (url.pathname !== "/callback" && url.pathname !== "/auth/callback") {
+          res.writeHead(404);
+          res.end("Not found");
+          return;
         }
-        return;
-      }
 
-      // Mode B: legacy channel fallback — 302 redirect to app /callback
-      const redirectUrl = `http://localhost:${appPort}/callback${url.search}`;
-      res.writeHead(302, { Location: redirectUrl });
-      res.end();
-      stopCodexProxy();
-    });
+        // Anti-CSRF: reject cross-origin fetches (legit redirects send no Origin)
+        if (!isLoopbackOrigin(req.headers.origin)) {
+          res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderResultPage(false, "Cross-origin callback rejected"));
+          return;
+        }
 
-    server.listen(CODEX_PORT, "127.0.0.1", () => {
-      codexProxyServer = server;
-      codexProxyTimeout = setTimeout(() => stopCodexProxy(), CODEX_PROXY_TIMEOUT_MS);
-      resolve({ success: true });
-    });
+        const code = url.searchParams.get("code");
+        const state = url.searchParams.get("state");
+        const errorParam = url.searchParams.get("error");
+        const callbackClientId = url.searchParams.get("client_id");
+        const session = state ? getSessionStatus(state) : null;
 
-    server.on("error", (err) => {
-      if (err.code === "EADDRINUSE") {
-        resolve({ success: false, reason: "port_busy" });
-      } else {
-        resolve({ success: false, reason: err.message });
-      }
-    });
-  });
-}
+        // Mode A: server-side exchange
+        if (session) {
+          try {
+            if (errorParam) {
+              throw new Error(url.searchParams.get("error_description") || errorParam);
+            }
+            if (!code) throw new Error("No authorization code received");
 
-/**
- * Stop the Codex proxy server and cleanup
- */
-export function stopCodexProxy() {
-  if (codexProxyTimeout) {
-    clearTimeout(codexProxyTimeout);
-    codexProxyTimeout = null;
-  }
-  if (codexProxyServer) {
-    codexProxyServer.close();
-    codexProxyServer = null;
-  }
-}
-
-// ───────────────────────────────────────────────────────────────────────────
-// xAI fixed-port proxy on 127.0.0.1:56121
-// Same shape as the Codex proxy. Kept as a parallel implementation rather than
-// generalizing the Codex one to keep the codex hot-path byte-equivalent.
-// ───────────────────────────────────────────────────────────────────────────
-
-let xaiProxyServer = null;
-let xaiProxyTimeout = null;
-const XAI_PROXY_TIMEOUT_MS = 300000; // 5 minutes
-const XAI_PROXY_PORT = 56121;
-const xaiPendingExchanges = new Map();
-
-export function registerXaiSession({ state, codeVerifier, redirectUri }) {
-  if (!state || !codeVerifier || !redirectUri) return false;
-  xaiPendingExchanges.set(state, {
-    codeVerifier,
-    redirectUri,
-    status: "pending",
-    createdAt: Date.now(),
-  });
-  return true;
-}
-
-export function getXaiSessionStatus(state) {
-  return xaiPendingExchanges.get(state) || null;
-}
-
-export function clearXaiSession(state) {
-  xaiPendingExchanges.delete(state);
-}
-
-function renderXaiResultPage(success, message) {
-  return renderCodexResultPage(success, message);
-}
-
-/**
- * Start xAI proxy on fixed port 56121.
- * Mode A (server-side): if any session was registered, proxy auto-exchanges + saves DB.
- * Mode B (channel fallback): if no session, proxy 302 redirects to app port.
- */
-export function startXaiProxy(appPort) {
-  return new Promise((resolve) => {
-    if (xaiProxyServer) {
-      resolve({ success: true });
-      return;
-    }
-
-    const server = http.createServer(async (req, res) => {
-      const url = new URL(req.url, "http://localhost");
-      if (url.pathname !== "/callback" && url.pathname !== "/auth/callback") {
-        res.writeHead(404);
-        res.end("Not found");
-        return;
-      }
-
-      // Anti-CSRF: reject cross-origin fetches (legit redirects send no Origin)
-      if (!isLoopbackOrigin(req.headers.origin)) {
-        res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderCodexResultPage(false, "Cross-origin callback rejected"));
-        return;
-      }
-
-      const code = url.searchParams.get("code");
-      const state = url.searchParams.get("state");
-      const errorParam = url.searchParams.get("error");
-      const session = state ? xaiPendingExchanges.get(state) : null;
-
-      // Mode A: server-side exchange
-      if (session) {
-        try {
-          if (errorParam) {
-            throw new Error(url.searchParams.get("error_description") || errorParam);
-          }
-          if (!code) throw new Error("No authorization code received");
-
-          const { exchangeTokens } = await import("../providers.js");
-          const { createProviderConnection } = await import("@/models");
-
-          const tokenData = await exchangeTokens(
-            "xai",
-            code,
-            session.redirectUri,
-            session.codeVerifier,
-            state
-          );
-          const connection = await createProviderConnection({
-            provider: "xai",
-            authType: "oauth",
-            ...tokenData,
-            expiresAt: tokenData.expiresIn
+            // Lazy import to avoid circular deps
+            const { exchangeTokens } = await import("../providers.js");
+            const { createProviderConnection } = await import("@/models");
+            const exchangeMeta = (session.meta || callbackClientId)
+              ? { ...(session.meta || {}), ...(callbackClientId ? { clientId: callbackClientId } : {}) }
+              : undefined;
+            const tokenData = await exchangeTokens(
+              provider,
+              code,
+              session.redirectUri,
+              session.codeVerifier,
+              state,
+              exchangeMeta
+            );
+            const expiresAt = tokenData.expiresIn
               ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString()
-              : null,
-            testStatus: "active",
-          });
+              : null;
+            const connection = await createProviderConnection({
+              provider,
+              authType: "oauth",
+              ...tokenData,
+              expiresAt,
+              testStatus: "active",
+            });
 
-          session.status = "done";
-          session.connectionId = connection.id;
-          session.email = connection.email;
+            session.status = "done";
+            session.connectionId = connection.id;
+            session.email = connection.email;
 
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          res.end(renderXaiResultPage(true, "You can close this window."));
-        } catch (err) {
-          session.status = "error";
-          session.error = err.message;
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          res.end(renderXaiResultPage(false, err.message));
-        } finally {
-          stopXaiProxy();
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            res.end(renderResultPage(true, "You can close this window."));
+          } catch (err) {
+            session.status = "error";
+            session.error = err.message;
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            res.end(renderResultPage(false, err.message));
+          } finally {
+            stopProxy();
+          }
+          return;
         }
-        return;
-      }
 
-      // Mode B: legacy fallback redirect
-      const redirectUrl = `http://localhost:${appPort}/callback${url.search}`;
-      res.writeHead(302, { Location: redirectUrl });
-      res.end();
-      stopXaiProxy();
-    });
+        // Mode B: legacy channel fallback — 302 redirect to app /callback
+        const redirectUrl = `http://localhost:${appPort}/callback${url.search}`;
+        res.writeHead(302, { Location: redirectUrl });
+        res.end();
+        stopProxy();
+      });
 
-    server.listen(XAI_PROXY_PORT, "127.0.0.1", () => {
-      xaiProxyServer = server;
-      xaiProxyTimeout = setTimeout(() => stopXaiProxy(), XAI_PROXY_TIMEOUT_MS);
-      resolve({ success: true });
-    });
+      server.listen(port, "127.0.0.1", () => {
+        proxyServer = server;
+        proxyTimeout = setTimeout(() => stopProxy(), timeoutMs);
+        resolve({ success: true });
+      });
 
-    server.on("error", (err) => {
-      if (err.code === "EADDRINUSE") {
-        resolve({ success: false, reason: "port_busy" });
-      } else {
-        resolve({ success: false, reason: err.message });
-      }
+      server.on("error", (err) => {
+        if (err.code === "EADDRINUSE") {
+          resolve({ success: false, reason: "port_busy" });
+        } else {
+          resolve({ success: false, reason: err.message });
+        }
+      });
     });
-  });
+  }
+
+  return {
+    provider,
+    port,
+    registerSession,
+    getSessionStatus,
+    clearSession,
+    startProxy,
+    stopProxy,
+  };
 }
 
-export function stopXaiProxy() {
-  if (xaiProxyTimeout) {
-    clearTimeout(xaiProxyTimeout);
-    xaiProxyTimeout = null;
-  }
-  if (xaiProxyServer) {
-    xaiProxyServer.close();
-    xaiProxyServer = null;
-  }
-}
+export const CALLBACK_PROXIES = {
+  codex: createCallbackProxy({ provider: "codex", port: CODEX_CONFIG.fixedPort }),
+  xai: createCallbackProxy({ provider: "xai", port: XAI_CONFIG.loopbackPort || 56121 }),
+  chatgpt: createCallbackProxy({ provider: "chatgpt", port: CHATGPT_FIXED_PORT }),
+};
+
+export const registerCodexSession = CALLBACK_PROXIES.codex.registerSession;
+export const getCodexSessionStatus = CALLBACK_PROXIES.codex.getSessionStatus;
+export const clearCodexSession = CALLBACK_PROXIES.codex.clearSession;
+export const startCodexProxy = CALLBACK_PROXIES.codex.startProxy;
+export const stopCodexProxy = CALLBACK_PROXIES.codex.stopProxy;
+
+export const registerXaiSession = CALLBACK_PROXIES.xai.registerSession;
+export const getXaiSessionStatus = CALLBACK_PROXIES.xai.getSessionStatus;
+export const clearXaiSession = CALLBACK_PROXIES.xai.clearSession;
+export const startXaiProxy = CALLBACK_PROXIES.xai.startProxy;
+export const stopXaiProxy = CALLBACK_PROXIES.xai.stopProxy;
+
+export const registerChatgptSession = CALLBACK_PROXIES.chatgpt.registerSession;
+export const getChatgptSessionStatus = CALLBACK_PROXIES.chatgpt.getSessionStatus;
+export const clearChatgptSession = CALLBACK_PROXIES.chatgpt.clearSession;
+export const startChatgptProxy = CALLBACK_PROXIES.chatgpt.startProxy;
+export const stopChatgptProxy = CALLBACK_PROXIES.chatgpt.stopProxy;
 

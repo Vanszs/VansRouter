@@ -5,6 +5,9 @@ import { NOUS_CHAT_COMPLETIONS_URL, NOUS_VALIDATION_MODEL } from "open-sse/servi
 import { KILOCODE_CONFIG, KIMCHI_CONFIG } from "@/lib/oauth/constants/oauth";
 import { OPENCODE_CONSOLE_OAUTH } from "open-sse/providers/shared.js";
 import { GOOGLE_AI_PLAN_USER_AGENT } from "open-sse/providers/registry/google-ai-plan.js";
+import { CHATGPT_RESPONSES_URL } from "open-sse/config/chatgpt.js";
+import { buildClineHeaders } from "open-sse/shared/clineAuth.js";
+import { buildZedUserAuthHeader } from "open-sse/shared/zedAuth.js";
 
 // Per-provider test endpoints: which URL to probe, which auth header to
 // use, and which response codes still count as a live connection.
@@ -203,6 +206,84 @@ export const OAUTH_TEST_CONFIG = {
     authHeader: "Authorization",
     authPrefix: "Bearer ",
     extraHeaders: { Accept: "application/json", "User-Agent": OPENCODE_CONSOLE_OAUTH.userAgent },
+    refreshable: true,
+  },
+  chatgpt: {
+    url: CHATGPT_RESPONSES_URL,
+    method: "POST",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { "Content-Type": "application/json" },
+    // Minimal invalid body — triggers fast 400 without consuming quota (same as codex).
+    body: JSON.stringify({ model: "gpt-5.3-codex", input: [] }),
+    acceptStatuses: [400],
+    refreshable: true,
+  },
+  "opendesign-go": {
+    url: PROVIDERS["opendesign-go"]?.validateUrl || "https://amr-link.open-design.ai/v1/models",
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json" },
+    refreshable: false,
+  },
+  glm: {
+    url: PROVIDERS.glm?.usage?.url || "https://api.z.ai/api/monitor/usage/quota/limit",
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json" },
+    refreshable: false,
+  },
+  zcode: {
+    url: PROVIDERS.glm?.usage?.url || "https://api.z.ai/api/monitor/usage/quota/limit",
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json" },
+    refreshable: false,
+  },
+  qwen: {
+    buildUrl: (_token, connection) => {
+      const raw = connection?.providerSpecificData?.resourceUrl;
+      if (typeof raw === "string" && raw.trim()) {
+        const value = raw.trim().replace(/\/$/, "");
+        return value.startsWith("http://") || value.startsWith("https://")
+          ? `${value}/models`
+          : `https://${value}/v1/models`;
+      }
+      return "https://portal.qwen.ai/v1/models";
+    },
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json" },
+    refreshable: true,
+  },
+  freebuff: {
+    url: PROVIDERS.freebuff?.usage?.url || "https://www.codebuff.com/api/v1/freebuff/session",
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json", "User-Agent": "codebuff-cli/0.0.138" },
+    refreshable: false,
+  },
+  zed: {
+    url: "https://cloud.zed.dev/client/users/me",
+    method: "GET",
+    buildHeaders: (token, connection) => ({
+      Accept: "application/json",
+      Authorization: buildZedUserAuthHeader({
+        accessToken: token,
+        providerSpecificData: connection?.providerSpecificData,
+      }),
+    }),
+    refreshable: false,
+  },
+  clinepass: {
+    url: "https://api.cline.bot/api/v1/users/me/plan/usage-limits",
+    method: "GET",
+    buildHeaders: (token) => buildClineHeaders(token, { Accept: "application/json" }),
     refreshable: true,
   },
 };

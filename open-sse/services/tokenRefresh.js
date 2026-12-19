@@ -302,8 +302,14 @@ const REFRESH_HANDLERS = {
   "vertex-partner": vertexRefreshHandler
 };
 
+const NO_REFRESH_TOKEN_PROVIDERS = new Set(["vertex", "vertex-partner"]);
+
 export async function getAccessToken(provider, credentials, log) {
-  if (!credentials || !credentials.refreshToken || typeof credentials.refreshToken !== "string") {
+  if (!credentials) {
+    log?.warn?.("TOKEN_REFRESH", `No valid refresh token available for provider: ${provider}`);
+    return null;
+  }
+  if (!NO_REFRESH_TOKEN_PROVIDERS.has(provider) && (!credentials.refreshToken || typeof credentials.refreshToken !== "string")) {
     log?.warn?.("TOKEN_REFRESH", `No valid refresh token available for provider: ${provider}`);
     return null;
   }
@@ -323,8 +329,12 @@ async function _getAccessTokenInternal(provider, credentials, log) {
 }
 
 export async function refreshTokenByProvider(provider, credentials, log) {
-  if (!credentials.refreshToken) return null;
+  if (!credentials) return null;
   const handler = REFRESH_HANDLERS[provider];
+  if (handler && NO_REFRESH_TOKEN_PROVIDERS.has(provider)) {
+    return handler(credentials, log);
+  }
+  if (!credentials.refreshToken) return null;
   return handler ? handler(credentials, log) : refreshAccessToken(provider, credentials.refreshToken, credentials, log);
 }
 

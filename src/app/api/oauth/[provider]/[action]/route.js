@@ -7,18 +7,9 @@ import {
   pollForToken 
 } from "@/lib/oauth/providers";
 import { createProviderConnection, getProviderConnectionById, updateProviderConnection } from "@/models";
-import {
-  startCodexProxy,
-  stopCodexProxy,
-  registerCodexSession,
-  getCodexSessionStatus,
-  clearCodexSession,
-  startXaiProxy,
-  stopXaiProxy,
-  registerXaiSession,
-  getXaiSessionStatus,
-  clearXaiSession,
-} from "@/lib/oauth/utils/server";
+import { CALLBACK_PROXIES } from "@/lib/oauth/utils/server";
+
+const SUPPORTED_PROXY_PROVIDERS = Object.keys(CALLBACK_PROXIES).join("/");
 
 async function saveOAuthConnection(provider, data, reconnectConnectionId) {
   if (!reconnectConnectionId) return createProviderConnection(data);
@@ -40,7 +31,8 @@ async function saveOAuthConnection(provider, data, reconnectConnectionId) {
 }
 
 async function completeXaiManualCode(code, state) {
-  const session = state ? getXaiSessionStatus(state) : null;
+  const xaiProxy = CALLBACK_PROXIES.xai;
+  const session = state ? xaiProxy.getSessionStatus(state) : null;
   if (!session) {
     throw new Error("xAI OAuth session not found; restart the login flow and paste the code again");
   }
@@ -63,8 +55,8 @@ async function completeXaiManualCode(code, state) {
         : null,
       testStatus: "active",
     });
-    clearXaiSession(state);
-    stopXaiProxy();
+    xaiProxy.clearSession(state);
+    xaiProxy.stopProxy();
     return {
       id: connection.id,
       provider: connection.provider,
@@ -72,8 +64,8 @@ async function completeXaiManualCode(code, state) {
       displayName: connection.displayName,
     };
   } catch (err) {
-    clearXaiSession(state);
-    stopXaiProxy();
+    xaiProxy.clearSession(state);
+    xaiProxy.stopProxy();
     throw err;
   }
 }
@@ -101,8 +93,9 @@ export async function GET(request, { params }) {
     }
 
     if (action === "start-proxy") {
-      if (!["codex", "xai"].includes(provider)) {
-        return NextResponse.json({ error: "Proxy only supported for codex/xai" }, { status: 400 });
+      const proxy = CALLBACK_PROXIES[provider];
+      if (!proxy) {
+        return NextResponse.json({ error: `Proxy only supported for ${SUPPORTED_PROXY_PROVIDERS}` }, { status: 400 });
       }
       const appPort = searchParams.get("app_port");
       if (!appPort) {
@@ -111,43 +104,44 @@ export async function GET(request, { params }) {
       const state = searchParams.get("state");
       const codeVerifier = searchParams.get("code_verifier");
       const redirectUri = searchParams.get("redirect_uri");
-      const result = provider === "xai"
-        ? await startXaiProxy(Number(appPort))
-        : await startCodexProxy(Number(appPort));
+      const nonce = searchParams.get("nonce");
+      const clientId = searchParams.get("client_id");
+      const meta = (nonce || clientId)
+        ? { ...(nonce ? { nonce } : {}), ...(clientId ? { clientId } : {}) }
+        : undefined;
+      const result = await proxy.startProxy(Number(appPort));
       let serverSide = false;
       if (result.success && state && codeVerifier && redirectUri) {
-        serverSide = provider === "xai"
-          ? registerXaiSession({ state, codeVerifier, redirectUri })
-          : registerCodexSession({ state, codeVerifier, redirectUri });
+        serverSide = proxy.registerSession({ state, codeVerifier, redirectUri, meta });
       }
       return NextResponse.json({ ...result, serverSide });
     }
 
     if (action === "poll-status") {
-      if (!["codex", "xai"].includes(provider)) {
-        return NextResponse.json({ error: "Poll only supported for codex/xai" }, { status: 400 });
+      const proxy = CALLBACK_PROXIES[provider];
+      if (!proxy) {
+        return NextResponse.json({ error: `Poll only supported for ${SUPPORTED_PROXY_PROVIDERS}` }, { status: 400 });
       }
       const state = searchParams.get("state");
       if (!state) {
         return NextResponse.json({ error: "Missing state" }, { status: 400 });
       }
-      const session = provider === "xai" ? getXaiSessionStatus(state) : getCodexSessionStatus(state);
+      const session = proxy.getSessionStatus(state);
       if (!session) return NextResponse.json({ status: "unknown" });
       if (session.status === "done" || session.status === "error") {
         const payload = { ...session };
-        if (provider === "xai") clearXaiSession(state);
-        else clearCodexSession(state);
+        proxy.clearSession(state);
         return NextResponse.json(payload);
       }
       return NextResponse.json({ status: session.status });
     }
 
     if (action === "stop-proxy") {
-      if (!["codex", "xai"].includes(provider)) {
-        return NextResponse.json({ error: "Proxy only supported for codex/xai" }, { status: 400 });
+      const proxy = CALLBACK_PROXIES[provider];
+      if (!proxy) {
+        return NextResponse.json({ error: `Proxy only supported for ${SUPPORTED_PROXY_PROVIDERS}` }, { status: 400 });
       }
-      if (provider === "xai") stopXaiProxy();
-      else stopCodexProxy();
+      proxy.stopProxy();
       return NextResponse.json({ success: true });
     }
 
@@ -169,31 +163,11 @@ export async function GET(request, { params }) {
           }
         : undefined;
       
-      // Providers that don't use PKCE for device code (Grok CLI HAR: plain device_code, no challenge)
-      const noPkceDeviceProviders = [
-        "github",
-        "kiro",
-        "kimi",
-        "kimi-coding",
-        "kilocode",
-        "codebuddy-cn",
-        "codebuddy-intl",
-        "qoder",
-        "grok-cli",
-        "muse",
-        "glm",
-        "nous",
-        "opencode-go",
-        "opencode-zen",
-        "opendesign-go",
-      ];
-      let deviceData;
-      if (noPkceDeviceProviders.includes(provider)) {
-        deviceData = await requestDeviceCode(provider, undefined, deviceOptions);
-      } else {
-        // Qwen and other PKCE providers
-        deviceData = await requestDeviceCode(provider, authData.codeChallenge, deviceOptions);
-      }
+      // Derive PKCE usage directly from the provider registry so device-code
+      // providers can never drift out of sync with the route.
+      const deviceData = providerData.pkce === true
+        ? await requestDeviceCode(provider, authData.codeChallenge, deviceOptions)
+        : await requestDeviceCode(provider, undefined, deviceOptions);
 
       return NextResponse.json({
         ...deviceData,
@@ -267,9 +241,10 @@ export async function POST(request, { params }) {
         });
       }
 
-      // Cline uses authorization_code without PKCE. Kimchi returns a browser token.
-      const noPkceExchangeProviders = ["cline", "kimchi"];
-      if (!code || !redirectUri || (!codeVerifier && !noPkceExchangeProviders.includes(provider))) {
+      // Derive PKCE requirement from the provider registry (authorization_code_pkce only).
+      const providerData = getProvider(provider);
+      const requiresPkce = providerData.flowType === "authorization_code_pkce";
+      if (!code || !redirectUri || (!codeVerifier && requiresPkce)) {
         return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
       }
 
@@ -306,30 +281,20 @@ export async function POST(request, { params }) {
         return NextResponse.json({ error: "Missing device code" }, { status: 400 });
       }
 
-      // Providers that don't use PKCE for device code
-      const noPkceProviders = ["github", "kimi", "kimi-coding", "kilocode", "codebuddy-cn", "codebuddy-intl", "glm", "nous", "opencode-go", "opencode-zen", "opendesign-go"];
-      let result;
-      if (noPkceProviders.includes(provider)) {
-        // kimi needs extraData._kimiDeviceId for stable X-Msh-Device-Id (CLIProxyAPI parity)
-        result = await pollForToken(provider, deviceCode, null, extraData);
-      } else if (provider === "kiro") {
-        // Kiro needs extraData (clientId, clientSecret) from device code response
-        result = await pollForToken(provider, deviceCode, null, extraData);
-      } else if (provider === "qoder") {
-        // Qoder needs both the PKCE verifier (codeVerifier) and the machineId
-        // captured at device-code time (extraData._qoderMachineId) so
-        // mapTokens can persist it for COSY signing.
-        if (!codeVerifier) {
-          return NextResponse.json({ error: "Missing code verifier" }, { status: 400 });
-        }
-        result = await pollForToken(provider, deviceCode, codeVerifier, extraData);
-      } else {
-        // Qwen and other PKCE providers
-        if (!codeVerifier) {
-          return NextResponse.json({ error: "Missing code verifier" }, { status: 400 });
-        }
-        result = await pollForToken(provider, deviceCode, codeVerifier, extraData);
+      // Derive PKCE verifier requirement from the provider registry.
+      // `pkce: true` uses the standard challenge/verifier pair; `pkce: "self"` (qoder)
+      // rolls its own pair in requestDeviceCode and still requires codeVerifier on poll.
+      const providerData = getProvider(provider);
+      const needsPollVerifier = providerData.pkce === true || providerData.pkce === "self";
+      if (needsPollVerifier && !codeVerifier) {
+        return NextResponse.json({ error: "Missing code verifier" }, { status: 400 });
       }
+      const result = await pollForToken(
+        provider,
+        deviceCode,
+        needsPollVerifier ? codeVerifier : null,
+        extraData
+      );
 
       if (result.success) {
         // Save to database (legacy kimi-coding OAuth → dual-auth kimi)

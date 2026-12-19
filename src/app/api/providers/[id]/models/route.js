@@ -16,6 +16,8 @@ import { ANTHROPIC_API_VERSION } from "open-sse/providers/shared.js";
 import { NOUS_MODELS_URL, normalizeNousModels } from "open-sse/services/nous.js";
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
 import { resolveMiniMaxModels } from "open-sse/services/minimaxModels.js";
+import { resolveClinepassModels } from "open-sse/services/clinepassModels.js";
+import { resolveZedModels } from "open-sse/shared/zedAuth.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
@@ -409,6 +411,39 @@ const PROVIDER_MODELS_CONFIG = {
       };
     },
   },
+  clinepass: {
+    customResolver: async (connection) => {
+      const result = await resolveClinepassModels({
+        accessToken: connection.accessToken,
+        apiKey: connection.apiKey,
+      });
+      if (result?.models?.length) return { models: result.models };
+      return {
+        models: getStaticProviderModels("clinepass"),
+        warning: "ClinePass returned no live models; falling back to static catalog.",
+      };
+    },
+  },
+  zed: {
+    customResolver: async (connection) => {
+      try {
+        const result = await resolveZedModels({
+          accessToken: connection.accessToken,
+          providerSpecificData: connection.providerSpecificData || {},
+        });
+        if (result?.models?.length) return { models: result.models };
+        return {
+          models: getStaticProviderModels("zed"),
+          warning: "Zed returned no live models; falling back to static catalog.",
+        };
+      } catch (error) {
+        return {
+          models: getStaticProviderModels("zed"),
+          warning: `Failed to fetch Zed models: ${error.message}`,
+        };
+      }
+    },
+  },
   cursor: {
     customResolver: async (connection) => {
       const result = await resolveCursorModels({
@@ -705,7 +740,8 @@ export async function GET(request, { params }) {
       url = resolveQwenModelsUrl(connection);
     }
     if (config.authQuery) {
-      url += `?${config.authQuery}=${token}`;
+      const sep = url.includes("?") ? "&" : "?";
+      url += `${sep}${encodeURIComponent(config.authQuery)}=${encodeURIComponent(token)}`;
     }
 
     // Build headers

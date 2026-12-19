@@ -601,6 +601,9 @@ const PROVIDERS = {
   qoder: {
     config: QODER_CONFIG,
     flowType: "device_code",
+    // Self-generated PKCE pair: requestDeviceCode ignores external challenge,
+    // poll requires the codeVerifier returned by requestDeviceCode.
+    pkce: "self",
     // Qoder uses a custom device flow: PKCE + nonce + machine_id are generated
     // locally, the user lands on qoder.com/device/selectAccounts in the
     // browser, and we poll openapi.qoder.sh until a `dt-...` token appears.
@@ -700,6 +703,7 @@ const PROVIDERS = {
   qwen: {
     config: QWEN_CONFIG,
     flowType: "device_code",
+    pkce: true,
     requestDeviceCode: async (config, codeChallenge) => {
       const response = await fetch(config.deviceCodeUrl, {
         method: "POST",
