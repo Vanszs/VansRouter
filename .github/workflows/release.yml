@@ -343,7 +343,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -387,3 +387,53 @@ jobs:
           test "$release_digest" = "$STAGING_DIGEST"
           test "$latest_digest" = "$STAGING_DIGEST"
           echo "Promoted immutable digest ${STAGING_DIGEST}"
+
+      - name: Create GitHub Release idempotently
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ needs.check-branch.outputs.version }}
+        run: |
+          set -euo pipefail
+          if view_err="$(gh release view "$RELEASE_TAG" 2>&1)"; then
+            echo "GitHub Release ${RELEASE_TAG} already exists"
+            exit 0
+          elif ! grep -qi "release not found" <<< "$view_err"; then
+            echo "::error::Unable to inspect GitHub Release ${RELEASE_TAG}: ${view_err}"
+            exit 1
+          fi
+
+          notes_file="$(mktemp)"
+          trap 'rm -f "$notes_file"' EXIT
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.RELEASE_TAG;
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+            const prefix = `# ${tag} `;
+            const start = lines.findIndex((line) => line.startsWith(prefix));
+            if (start === -1) {
+              console.error(`Missing CHANGELOG.md heading starting with "${prefix}"`);
+              process.exit(1);
+            }
+            let end = lines.length;
+            for (let i = start + 1; i < lines.length; i++) {
+              if (lines[i].startsWith("# v")) {
+                end = i;
+                break;
+              }
+            }
+            const body = lines.slice(start + 1, end).join("\n").trim();
+            if (!body) {
+              console.error(`Empty CHANGELOG.md notes for ${tag}`);
+              process.exit(1);
+            }
+            fs.writeFileSync(process.argv[1], body + "\n");
+          ' "$notes_file"
+
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            release_flag="--prerelease"
+          else
+            release_flag="--latest"
+          fi
+          gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" "$release_flag" --notes-file "$notes_file"
+          echo "Created GitHub Release ${RELEASE_TAG} (${release_flag})"

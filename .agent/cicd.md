@@ -115,7 +115,7 @@ Required evidence:
 - `build-and-verify-ghcr`: the pushed digest contains `linux/amd64` and `linux/arm64`; native SQLite and container health/version smoke tests pass; the digest is attested.
 - `publish-npm`: publishes the exact validated artifact, treats only an explicit npm `E404` as unpublished, fails closed on other registry errors, verifies its SHA-512 integrity, and is safe to rerun only when the registry already contains the same artifact.
 - `publish-npm` must treat npm's asynchronous publish as "accepted, not yet visible": a `PUT` can return `202` with an `npm-notice` that the package "is being processed", while the version stays out of the packument and its tarball URL, and a retry for that same version returns `E409 Cannot publish over previously staged version`. The workflow accepts `E409` only when the message names the exact release version, then keeps polling for the expected integrity for up to 90 minutes; a conflict naming any other version, or any other publish error, stays fatal. Never bump the version to work around a publish that may still become visible.
-- `promote-ghcr`: promotes the verified digest to `X.Y.Z` and `latest` only after npm succeeds; it refuses to overwrite a different version digest.
+- `promote-ghcr`: promotes the verified digest to `X.Y.Z` and `latest` only after npm succeeds; it refuses to overwrite a different version digest; then idempotently creates the GitHub Release (`--latest` or `--prerelease` for prerelease SemVer) using the matching `CHANGELOG.md` section, failing closed on non-404 inspection errors or empty notes.
 
 ## Repository Controls Required
 
