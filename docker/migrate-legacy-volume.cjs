@@ -26,10 +26,53 @@ function syncDirectory(directory) {
   }
 }
 
+function createNodeSqliteAdapter(DatabaseSync) {
+  return class NodeSqliteCompat {
+    constructor(filePath, options = {}) {
+      if (options?.fileMustExist && !fs.existsSync(filePath)) {
+        throw new Error(`SQLite database file does not exist: ${filePath}`);
+      }
+      this.db = new DatabaseSync(filePath, { readOnly: Boolean(options?.readonly) });
+    }
+
+    pragma(statement, options) {
+      const row = this.db.prepare(`PRAGMA ${statement}`).get();
+      if (options?.simple) {
+        return row ? Object.values(row)[0] : undefined;
+      }
+      return row;
+    }
+
+    exec(sql) {
+      return this.db.exec(sql);
+    }
+
+    prepare(sql) {
+      return this.db.prepare(sql);
+    }
+
+    close() {
+      return this.db.close();
+    }
+  };
+}
+
 function loadDatabaseConstructor() {
   const appRoot = process.env.APP_ROOT || process.cwd();
   const requireFromApp = createRequire(path.join(appRoot, "package.json"));
-  return requireFromApp("better-sqlite3");
+  try {
+    const BetterSqlite = requireFromApp("better-sqlite3");
+    const probe = new BetterSqlite(":memory:");
+    probe.close();
+    return BetterSqlite;
+  } catch (betterError) {
+    try {
+      const { DatabaseSync } = require("node:sqlite");
+      return createNodeSqliteAdapter(DatabaseSync);
+    } catch {
+      throw betterError;
+    }
+  }
 }
 
 function validateSqlite(filePath, Database = loadDatabaseConstructor()) {
@@ -273,4 +316,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { acquireMigrationLock, copyMissing, migrateLegacyVolume, validateSqlite };
+module.exports = { acquireMigrationLock, copyMissing, loadDatabaseConstructor, migrateLegacyVolume, validateSqlite };

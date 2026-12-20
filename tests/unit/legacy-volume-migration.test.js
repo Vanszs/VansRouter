@@ -5,14 +5,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
-const Database = require("better-sqlite3");
+const { acquireMigrationLock, loadDatabaseConstructor, migrateLegacyVolume } = require("../../docker/migrate-legacy-volume.cjs");
+const Database = loadDatabaseConstructor();
 
 // A pid that is guaranteed to be gone: spawn a child, let it exit, reuse its pid.
 function deadPid() {
   const { spawnSync } = require("node:child_process");
   return spawnSync(process.execPath, ["-e", "0"]).pid;
 }
-const { acquireMigrationLock, migrateLegacyVolume } = require("../../docker/migrate-legacy-volume.cjs");
 
 const roots = [];
 
