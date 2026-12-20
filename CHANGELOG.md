@@ -1,3 +1,50 @@
+# v0.93.0 (2026-12-20)
+
+Syncs upstream `decolua/9router` `v0.5.119..v0.6.3` in audited waves while preserving VansRouter customizations (multi-connection custom nodes, ACL, ZCode, Ponytail/Caveman/pxpipe, branding, and `allowRemoteNoApiKey`), reverts OpenCode Free WARP egress rotation, hardens auth/SSRF/OAuth boundaries, fixes `node:sqlite` fallback for volume migration, and moves CVE overrides to `pnpm.overrides`.
+
+## Features (Upstream Sync v0.5.119..v0.6.3)
+
+- Synced upstream provider registries, models, translators, executors, OAuth flows, and search handlers (`ace5175c`).
+- Added API key `note` metadata and usage/expiry limits with SQLite migration `009-add-api-key-note-and-limits.js`, unified Edit modal, Claude compaction (`compactModel` UI + settings route), RTK and prompt-preset updates, and streaming/topology updates (`849e1117`).
+- Synced dashboard UI, i18n, `ProviderTopology.module.css` (without modifying global CSS), and dashboard performance updates (`b54b44c4`).
+
+## OpenCode Free
+
+- Reverted WARP egress rotation for OpenCode Free back to standard upstream behavior (`f330e32f`), retaining the non-WARP pool-benched wait fix.
+- Restored `systemoneConfig` on `open-sse/providers/registry/opencode.js` and allowed static `kind: "systemone"` models (`oc/jev-1.13-free`) through `src/sse/services/allowedModels.js` and `/v1/models/systemone` while keeping `OPENCODE_FREE_MODEL_IDS` limited to the 7 chat LLM IDs (`7049fd07`, `b175287e`).
+
+## Security & Auth
+
+- Enforced `authorizeModalityRequest` (API key expiry, quota limits, and kind/provider/model ACL) across SSE handlers (`ef896cb0`) and auxiliary routes: `/api/v1/messages/count_tokens`, `/api/v1/audio/voices` (replaces unauthenticated HTTP self-fetch with direct `elevenlabs`/`deepgram`/`inworld` voice handler calls), `/api/v1/models/info`, `/api/v1/models/[kind]` (adds `systemone` slug and per-model `isKindAllowed`), `/api/v1beta/models`, and `/api/v1beta/models/[...path]` (`b175287e`).
+- Blocked client-supplied search `baseUrl` token exfiltration in `resolveProviderBaseUrl` and enforced `isComboAllowed` for nested combos (`ef896cb0`).
+- Hardened `src/shared/utils/ssrfGuard.js` for IPv6 ranges, `opts.all` lookup handling, per-hop redirect validation (`ef896cb0`), shared cross-origin sensitive header stripping (`authorization`, `proxy-authorization`, `x-api-key`, `cookie`, `x-subscription-token`), and `301`/`302`/`303` `POST`→`GET` rewrite dropping `body`, `content-type`, and `content-length` in both `guardedFetch` and `fetchPublic` (`b175287e`).
+- Hardened OAuth callback proxy routes (`src/app/api/oauth/[provider]/[action]/route.js`, `src/lib/oauth/utils/server.js`): validated `app_port` integer range (`1..65535`), guarded Mode A exchange with `session.status !== "pending"`, and redacted `codeVerifier`, `nonce`, and `meta` from `poll-status` responses (`b175287e`).
+- Moved CVE overrides (`cross-spawn@^7.1.2`, `dompurify@^3.5.1`, `@typescript-eslint/typescript-estree>minimatch@^11.0.12`) from top-level npm `overrides` to `pnpm.overrides` and synced `pnpm-lock.yaml` (`node-forge@1.4.5`, `cross-spawn@7.1.2`, `dompurify@3.5.1`, `minimatch@11.0.19`) and `cli/package-lock.json` (`90b77fc3`, `34a2b11a`).
+
+## Providers & OAuth
+
+- Updated `src/shared/components/OAuthModal.js` with `DEVICE_CODE_EXTRA_KEYS` including `opendesign-go: ["_deviceSecret"]` and forwarded `data.nonce` to `start-proxy` for `chatgpt` (`b175287e`), plus `FIXED_PORT_PROXIES` and xAI fallback (`dde8db8f`).
+- Extracted `src/app/api/providers/[id]/test/probeRegistryProvider.js` (`testUtils.js` stays at 979 lines): rejects blank/whitespace keys and `"public"` on `opencode-zen`, supports `auth.apiKey`/`auth.query`/`auth.anthropicVersion`, and dispatches `agentrouter` and `muse-spark-web` (`7049fd07`, `b175287e`).
+- Overrode `refreshCredentials` in `OpenCodeExecutor` (`opencode-zen`; `opencode` free stays `null`) and `OpenCodeGoExecutor` via `refreshOpencodeToken`, and added `nous`, `xai`, and `gitlab` refreshers in `DefaultExecutor` (`b175287e`).
+- Parameterized `resolveMiniMaxModels` for `minimax-cn` (`api.minimaxi.com` + `minimaxCnProvider.models`, provider-scoped cache keys) and registered `minimax-cn` in `LIVE_MODEL_RESOLVERS` and `PROVIDER_MODELS_CONFIG` (`b175287e`). `open-sse/providers/registry/minimax.js` `imageConfig.baseUrl` remains on `api.minimaxi.com` as pinned by `tests/unit/image-generation.test.js`.
+- Deduplicated `MODEL_CAPABILITIES`, fixed `qoder-cn` usage dispatch, `vertex` service-account refresh, `authQuery` URL encoding, and added 24 PNG provider icon mappings (`aa56d3ea`).
+- Restored Wave 1 imports (`getGeminiThoughtSignatureSync` in `antigravity.js`, `elevenlabs/models/route.js` TTS import, `isFreeModel` in `pricing.js`) and reconciled Wave 4 tests/contracts (`7dafce4f`, `19768823`).
+
+## Reliability & Frontend
+
+- Fixed `stream.js` `flush()` pending-count handling, split `claudeCloaking.js` and `claudeBetaAndErrors.js`, and hardened `ClaudeExecutor` `clientTool`/capture bounds (`4b6ddbc5`, `ef896cb0`).
+- Fixed `src/i18n/runtime.js` `processTextNode` `_lastTranslated` loop guard, `reloadSeq`, and `RuntimeI18nProvider` `lang` sync (`e2f28f68`, `dde8db8f`).
+- Fixed `HermesToolCard` and `CodexToolCard` icon paths (`.png` → `.webp`), `claude-settings` `DELETE` clearing `compactModel`, `ClaudeToolCard` validating `compactModel` via `isValidClaudeCompactModel`, optimistic toggle rollback in `TokenSaverClient` and `EndpointPageClient` (`handleRtkEnabled` routed through `patchSetting`), and `Header.js` `/proxy-fitness` + `AI_PROVIDERS[providerId]` breadcrumb lookup (`dde8db8f`, `b175287e`).
+- Added `node:sqlite` (`DatabaseSync`) compatibility fallback to `loadDatabaseConstructor()` in `docker/migrate-legacy-volume.cjs` when `better-sqlite3` native bindings are unavailable, and updated `tests/unit/legacy-volume-migration.test.js` and `tests/unit/request-details-tab.test.js` to use it (`5922d818`).
+
+## Tests
+
+- `corepack pnpm test` (isolated `DATA_DIR`): **601 passed | 19 skipped (620 files)** / **6266 passed | 123 skipped | 1 todo (6390 tests)**, exit `0`.
+- `node scripts/lint-undef.cjs`: clean. `corepack pnpm run lint`: **0 errors** (260 warnings).
+- `corepack pnpm run build`: pass (`✅ build complete`).
+- `git -c core.whitespace=cr-at-eol diff --check`: clean.
+- Not live-verified in this environment: the 19 skipped integration/real-provider test files (require external credentials) and full browser E2E flows. Live HTTP checks were limited to `opencode.ai/zen/v1/models` and `/zen/v1/chat/completions` auth probes (`401` on fake Bearer keys, `200` on anonymous/`public`/whitespace for `/zen/v1/models`).
+
 # v0.92.9 (2026-12-02)
 
 Fixes the provider-resolution and OAuth-reporting defects behind #212 and #213, and hides the discontinued MiMo Free channel. OpenCode Free's upstream 429 is not addressed here (see below).
