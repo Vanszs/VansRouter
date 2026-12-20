@@ -93,6 +93,23 @@ describe("release hardening contracts", () => {
     expect(job).toContain("npm/cli#9889");
   });
 
+  it("creates the GitHub Release idempotently from CHANGELOG after GHCR promotion", () => {
+    const workflow = read(".github/workflows/release.yml");
+    const promoteJob = workflow.slice(workflow.indexOf("  promote-ghcr:"));
+    expect(promoteJob).toMatch(/permissions:\n\s+contents:\s+write\n\s+packages:\s+write/);
+    const step = promoteJob.slice(promoteJob.indexOf("- name: Create GitHub Release idempotently"));
+    expect(step).toContain("GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
+    expect(step).toContain("RELEASE_TAG: ${{ github.ref_name }}");
+    expect(step).toContain("RELEASE_VERSION: ${{ needs.check-branch.outputs.version }}");
+    expect(step).toContain('gh release view "$RELEASE_TAG"');
+    expect(step).toContain("release not found");
+    expect(step).toContain("--prerelease");
+    expect(step).toContain("--latest");
+    expect(step).toContain('gh release create "$RELEASE_TAG"');
+    const runBlock = step.slice(step.indexOf("run:"));
+    expect(runBlock).not.toContain("${{");
+  });
+
   it("keeps Docker dependency installation locked and externally downloaded binaries verified", () => {
     const dockerfile = read("Dockerfile");
     expect(dockerfile).toContain("pnpm install --frozen-lockfile");
