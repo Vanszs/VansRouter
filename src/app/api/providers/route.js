@@ -47,9 +47,39 @@ async function normalizeProxyPoolId(proxyPoolId) {
 }
 
 // GET /api/providers - List all connections
-export async function GET() {
+export async function GET(request) {
   try {
+    const isSummary = !!request?.url && new URL(request.url).searchParams.get("summary") === "1";
     const connections = await getProviderConnections();
+
+    // Build alias → provider ID map for frontend ACL resolution
+    const aliasMap = {};
+    for (const [id, def] of Object.entries(AI_PROVIDERS)) {
+      if (def.alias && def.alias !== id) aliasMap[def.alias] = id;
+      for (const alias of def.aliases || []) aliasMap[alias] = id;
+    }
+
+    // Include all registered providers (not just those with connections) so
+    // the ACL dialog can show free/noAuth providers even when no connection exists.
+    const providers = Object.entries(AI_PROVIDERS).map(([id, def]) => ({
+      id,
+      alias: def.alias || null,
+      aliases: def.aliases || [],
+      displayName: def.display?.name || id,
+      noAuth: !!def.noAuth,
+      serviceKinds: def.serviceKinds || [],
+    }));
+
+    if (isSummary) {
+      return NextResponse.json({
+        connections: connections.map((c) => ({
+          provider: c.provider,
+          alias: AI_PROVIDERS[c.provider]?.alias || null,
+        })),
+        aliasMap,
+        providers,
+      });
+    }
 
     // Build nodeNameMap for compatible providers (id → name)
     let nodeNameMap = {};
@@ -77,24 +107,6 @@ export async function GET() {
         idToken: undefined,
       };
     });
-
-    // Build alias → provider ID map for frontend ACL resolution
-    const aliasMap = {};
-    for (const [id, def] of Object.entries(AI_PROVIDERS)) {
-      if (def.alias && def.alias !== id) aliasMap[def.alias] = id;
-      for (const alias of def.aliases || []) aliasMap[alias] = id;
-    }
-
-    // Include all registered providers (not just those with connections) so
-    // the ACL dialog can show free/noAuth providers even when no connection exists.
-    const providers = Object.entries(AI_PROVIDERS).map(([id, def]) => ({
-      id,
-      alias: def.alias || null,
-      aliases: def.aliases || [],
-      displayName: def.display?.name || id,
-      noAuth: !!def.noAuth,
-      serviceKinds: def.serviceKinds || [],
-    }));
 
     return NextResponse.json({ connections: safeConnections, aliasMap, providers });
   } catch (error) {

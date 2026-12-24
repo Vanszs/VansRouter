@@ -68,7 +68,6 @@ export default function ProxyFitnessPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-semibold sm:text-2xl">Proxy Fitness</h1>
                 <Badge variant={records.length ? "error" : "default"}>
                   {records.length} active blocks
                 </Badge>

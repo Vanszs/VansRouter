@@ -35,7 +35,7 @@ export default {
   display: {
     name: "Self-hosted Embedding",
     icon: "cloud",
-    color: "#ffffffff",
+    color: "#64748B",
     textIcon: "SE",
     website: "https://github.com/ggml-org/llama.cpp",
   },

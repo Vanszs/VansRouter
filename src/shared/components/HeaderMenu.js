@@ -97,7 +97,7 @@ export default function HeaderMenu({ onLogout }) {
         )}
       </div>
 
-      <ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />
+      {changelogOpen && <ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />}
       <ConfirmModal
         isOpen={shutdownOpen}
         onClose={() => setShutdownOpen(false)}

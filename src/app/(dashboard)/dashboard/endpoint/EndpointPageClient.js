@@ -178,10 +178,12 @@ export default function APIPageClient() {
   }, [tsInstallLog]);
 
   useEffect(() => {
+    const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial bootstrap fetch; the function declarations below are intentionally hoisted below the JSX (no derived state pattern fits a one-shot init).
-    fetchData();
+    fetchData(controller.signal);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial bootstrap fetch.
-    loadSettings();
+    loadSettings(controller.signal);
+    return () => controller.abort();
   }, []);
 
   // Status poll: only while degraded (not yet reachable). Stop once healthy to avoid spam.
@@ -275,15 +277,17 @@ export default function APIPageClient() {
     } catch { /* ignore poll errors */ }
   };
 
-  const loadSettings = async () => {
+  const loadSettings = async (signal) => {
     setTunnelChecking(true);
     try {
       const [settingsRes, statusRes] = await Promise.all([
-        fetch("/api/settings"),
-        fetch("/api/tunnel/status", { cache: "no-store" })
+        fetch("/api/settings", { signal }),
+        fetch("/api/tunnel/status", { cache: "no-store", signal })
       ]);
+      if (signal?.aborted) return;
       if (settingsRes.ok) {
         const data = await settingsRes.json();
+        if (signal?.aborted) return;
         setRequireApiKey(data.requireApiKey || false);
         setAllowRemoteNoApiKey(data.allowRemoteNoApiKey || false);
         setRequireLogin(data.requireLogin !== false);
@@ -293,7 +297,7 @@ export default function APIPageClient() {
         setHeadroomEnabled(!!data.headroomEnabled);
         setHeadroomUrl(data.headroomUrl || "http://localhost:8787");
         setHeadroomCompressUserMessages(!!data.headroomCompressUserMessages);
-        refreshHeadroomStatus();
+        refreshHeadroomStatus(signal);
         setCavemanEnabled(!!data.cavemanEnabled);
         setCavemanLevel(data.cavemanLevel || "full");
         setPonytailEnabled(!!data.ponytailEnabled);
@@ -302,6 +306,7 @@ export default function APIPageClient() {
       }
       if (statusRes.ok) {
         const data = await statusRes.json();
+        if (signal?.aborted) return;
         const tEnabled = data.tunnel?.settingsEnabled ?? data.tunnel?.enabled ?? false;
         const tUrl = data.tunnel?.tunnelUrl || "";
         setTunnelUrl(tUrl);
@@ -316,9 +321,10 @@ export default function APIPageClient() {
         updateReachable(null, tsClientReachableRef, tsMissRef, setTsReachable, tsEverReachableRef, setTsEverReachable);
       }
     } catch (error) {
+      if (error?.name === "AbortError" || signal?.aborted) return;
       console.log("Error loading settings:", error);
     } finally {
-      setTunnelChecking(false);
+      if (!signal?.aborted) setTunnelChecking(false);
     }
   };
 
@@ -420,13 +426,15 @@ export default function APIPageClient() {
     }
   };
 
-  const refreshHeadroomStatus = useCallback(async () => {
+  const refreshHeadroomStatus = useCallback(async (signal) => {
     setHeadroomStatus((s) => ({ ...s, loading: true }));
     try {
-      const res = await fetch("/api/headroom/status", { headers: { "Cache-Control": "no-store" } });
+      const res = await fetch("/api/headroom/status", { headers: { "Cache-Control": "no-store" }, signal });
       const data = await res.json();
+      if (signal?.aborted) return;
       setHeadroomStatus({ ...data, loading: false });
-    } catch {
+    } catch (error) {
+      if (error?.name === "AbortError" || signal?.aborted) return;
       setHeadroomStatus({ installed: false, running: false, python: null, loading: false });
     }
   }, []);
@@ -574,17 +582,19 @@ export default function APIPageClient() {
     setEditKinds((prev) => prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind]);
   };
 
-  const fetchData = async () => {
+  const fetchData = async (signal) => {
     try {
       const [keysRes, providersRes, combosRes, nodesRes] = await Promise.all([
-        fetch("/api/keys", { cache: "no-store" }),
-        fetch("/api/providers", { cache: "no-store" }),
-        fetch("/api/combos", { cache: "no-store" }),
-        fetch("/api/provider-nodes", { cache: "no-store" }),
+        fetch("/api/keys", { cache: "no-store", signal }),
+        fetch("/api/providers?summary=1", { cache: "no-store", signal }),
+        fetch("/api/combos", { cache: "no-store", signal }),
+        fetch("/api/provider-nodes", { cache: "no-store", signal }),
       ]);
+      if (signal?.aborted) return;
 
-      const keysData = await keysRes.json();
       if (keysRes.ok) {
+        const keysData = await keysRes.json();
+        if (signal?.aborted) return;
         setKeys(keysData.keys || []);
       }
       let connections = [];
@@ -592,23 +602,27 @@ export default function APIPageClient() {
       let registered = [];
       if (providersRes.ok) {
         const pData = await providersRes.json();
+        if (signal?.aborted) return;
         connections = pData.connections || [];
         if (pData.aliasMap) setAliasMap(pData.aliasMap);
         registered = pData.providers || [];
       }
       if (nodesRes.ok) {
         const nData = await nodesRes.json();
+        if (signal?.aborted) return;
         nodes = nData.nodes || [];
       }
       setProviderList(buildProviderList(connections, nodes, registered));
       if (combosRes.ok) {
         const cData = await combosRes.json();
+        if (signal?.aborted) return;
         setComboList(cData.combos || []);
       }
     } catch (error) {
+      if (error?.name === "AbortError" || signal?.aborted) return;
       console.log("Error fetching data:", error);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
@@ -1113,9 +1127,10 @@ export default function APIPageClient() {
             }`}>Tunnel</span>
             {tunnelEnabled && !tunnelLoading && tunnelReachable ? (
               <>
-                <Input value={`${tunnelPublicUrl || tunnelUrl}/v1`} readOnly className="flex-1 font-mono text-sm" />
+                <Input value={`${tunnelPublicUrl || tunnelUrl}/v1`} readOnly aria-label="Tunnel endpoint URL" className="flex-1 font-mono text-sm" />
                 <button
                   onClick={() => copy(`${tunnelPublicUrl || tunnelUrl}/v1`, "tunnel_url")}
+                  aria-label={copied === "tunnel_url" ? "Copied" : "Copy Tunnel endpoint URL"}
                   className="p-2 hover:bg-black/5 dark:hover:bg-white/5 rounded text-text-muted hover:text-primary transition-colors shrink-0"
                 >
                   <span className="material-symbols-outlined text-[18px]">{copied === "tunnel_url" ? "check" : "content_copy"}</span>
@@ -1205,9 +1220,10 @@ export default function APIPageClient() {
             }`}>Tailscale</span>
             {tsEnabled && !tsLoading && tsReachable ? (
               <>
-                <Input value={`${tsUrl}/v1`} readOnly className="flex-1 font-mono text-sm" />
+                <Input value={`${tsUrl}/v1`} readOnly aria-label="Tailscale endpoint URL" className="flex-1 font-mono text-sm" />
                 <button
                   onClick={() => copy(`${tsUrl}/v1`, "ts_url")}
+                  aria-label={copied === "ts_url" ? "Copied" : "Copy Tailscale endpoint URL"}
                   className="p-2 hover:bg-black/5 dark:hover:bg-white/5 rounded text-text-muted hover:text-primary transition-colors shrink-0"
                 >
                   <span className="material-symbols-outlined text-[18px]">{copied === "ts_url" ? "check" : "content_copy"}</span>
