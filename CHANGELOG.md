@@ -26,6 +26,7 @@ Fixes HTTP/1.1 connection starvation that made `/dashboard/endpoint` appear stuc
 ## Release Infrastructure
 
 - Created GitHub Release idempotently from the matching `CHANGELOG.md` section after GHCR promotion (`36c76852`).
+- Switched the inline release-notes extractor in `.github/workflows/release.yml` to a single-quoted heredoc (`NOTES_FILE="$notes_file" node <<'EOF'`) to satisfy `shellcheck` `SC2016` (`b011d74b`).
 
 ## Tests & Verification
 
