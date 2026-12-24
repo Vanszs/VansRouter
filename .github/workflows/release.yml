@@ -405,7 +405,7 @@ jobs:
 
           notes_file="$(mktemp)"
           trap 'rm -f "$notes_file"' EXIT
-          node -e '
+          NOTES_FILE="$notes_file" node <<'EOF'
             const fs = require("node:fs");
             const tag = process.env.RELEASE_TAG;
             const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
@@ -427,8 +427,8 @@ jobs:
               console.error(`Empty CHANGELOG.md notes for ${tag}`);
               process.exit(1);
             }
-            fs.writeFileSync(process.argv[1], body + "\n");
-          ' "$notes_file"
+            fs.writeFileSync(process.env.NOTES_FILE, body + "\n");
+          EOF
 
           if [[ "$RELEASE_VERSION" == *-* ]]; then
             release_flag="--prerelease"
