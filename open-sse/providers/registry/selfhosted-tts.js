@@ -17,7 +17,7 @@ export default {
   display: {
     name: "Self-hosted TTS",
     icon: "cloud",
-    color: "#ffffffff",
+    color: "#64748B",
     textIcon: "TT",
     website: "https://github.com/remsky/Kokoro-FastAPI",
   },

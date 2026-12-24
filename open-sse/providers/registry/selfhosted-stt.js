@@ -23,7 +23,7 @@ export default {
   display: {
     name: "Self-hosted STT",
     icon: "cloud",
-    color: "#ffffffff",
+    color: "#64748B",
     textIcon: "ST",
     website: "https://github.com/ggml-org/whisper.cpp",
   },

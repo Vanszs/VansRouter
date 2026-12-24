@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import HeaderMenu from "@/shared/components/HeaderMenu";
 import HeaderLanguage from "@/shared/components/HeaderLanguage";
 import ThemeToggle from "@/shared/components/ThemeToggle";
-import DonateModal from "@/shared/components/DonateModal";
+const DonateModal = dynamic(() => import("./DonateModal"), { ssr: false });
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
 import { useHeaderFilterStore } from "@/store/headerFilterStore";
 import { MEDIA_PROVIDER_KINDS, AI_PROVIDERS, OAUTH_PROVIDERS, APIKEY_PROVIDERS } from "@/shared/constants/providers";
@@ -175,6 +176,20 @@ const getPageInfo = (pathname) => {
       icon: "monitor",
       breadcrumbs: [],
     };
+  if (pathname.includes("/pxpipe"))
+    return {
+      title: "PXPIPE",
+      description: "Prompt-to-image compression dashboard",
+      icon: "image",
+      breadcrumbs: [],
+    };
+  if (pathname.includes("/settings/pricing"))
+    return {
+      title: "Pricing Settings",
+      description: "Configure pricing rates for cost tracking",
+      icon: "savings",
+      breadcrumbs: [],
+    };
   if (pathname === "/dashboard")
     return {
       title: "Endpoint",
@@ -334,7 +349,7 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
         <HeaderLanguage />
         <HeaderMenu onLogout={handleLogout} />
       </div>
-      <DonateModal isOpen={donateOpen} onClose={() => setDonateOpen(false)} />
+      {donateOpen && <DonateModal isOpen={donateOpen} onClose={() => setDonateOpen(false)} />}
     </header>
   );
 }

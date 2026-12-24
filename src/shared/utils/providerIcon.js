@@ -79,7 +79,7 @@ const PNG_PROVIDERS = new Set([
 /** `/providers/{id}.webp` (or .png) or null when previously failed. */
 export function getProviderIconSrc(providerId) {
   const id = resolveProviderIconId(providerId);
-  if (!id) return null;
+  if (!id || id.startsWith("openai-compatible-") || id.startsWith("anthropic-compatible-")) return null;
   const ext = PNG_PROVIDERS.has(id) ? "png" : "webp";
   return `/providers/${id}.${ext}`;
 }

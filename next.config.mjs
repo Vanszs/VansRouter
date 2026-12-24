@@ -156,13 +156,15 @@ const nextConfig = {
           { key: "Cache-Control", value: "public, max-age=300, stale-while-revalidate=3600" },
         ],
       },
-      {
-        // Next.js hashed static assets (JS/CSS chunks) — content-addressed, safe to cache forever.
-        source: "/_next/static/:path*",
-        headers: [
-          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
-        ],
-      },
+      ...(process.env.NODE_ENV !== "development"
+        ? [{
+            // Next.js hashed static assets (JS/CSS chunks) — content-addressed, safe to cache forever.
+            source: "/_next/static/:path*",
+            headers: [
+              { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+            ],
+          }]
+        : []),
     ];
   }
 };

@@ -1,7 +1,7 @@
 // UI display config — all providers derive from registry.display.
 import REGISTRY from "open-sse/providers/registry/index.js";
 
-export const RISK_NOTICE = "⚠️ Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.";
+export const RISK_NOTICE = "Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.";
 
 // Resolve "RISK_NOTICE" token → real notice text (registry stores token to avoid import cycle)
 export const resolveProviderDisplay = (d) =>

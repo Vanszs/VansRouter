@@ -648,7 +648,7 @@ function ComboCard({ combo, getCaps, activeProviders = [], copied, onCopy, onEdi
         {/* Actions */}
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0">
           {/* Strategy selector — always visible */}
-          <div className="w-full sm:w-[200px]">
+          <div className="w-full sm:w-[228px]">
             <Select
               options={STRATEGY_OPTIONS}
               value={current}

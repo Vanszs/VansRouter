@@ -183,6 +183,18 @@ function formatTimeRemaining(value) {
   return days > 0 ? `${days}d ${hours}h` : `${hours}h`;
 }
 
+async function runWithConcurrency(items, worker, signal) {
+  const CONCURRENCY = 4;
+  let idx = 0;
+  const next = async () => {
+    while (idx < items.length && !signal?.aborted) {
+      const item = items[idx++];
+      await worker(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, next));
+}
+
 export default function ProviderLimits() {
   const { copied, copy } = useCopyToClipboard();
   const searchParams = useSearchParams();
@@ -255,7 +267,7 @@ export default function ProviderLimits() {
   const intervalRef = useRef(null);
   const tickCountRef = useRef(0);
   const connectionsRequestsRef = useRef(createLatestRequestTracker());
-  const refreshingAllRef = useRef(false);
+  const abortRef = useRef(null);
 
   // The providerFilter initializer runs once; follow later URL changes so
   // browser back/forward and direct navigation cannot leave a stale filter.
@@ -265,7 +277,7 @@ export default function ProviderLimits() {
   }, [searchParams]);
 
   const fetchConnections = useCallback(
-    async (targetPage = page) => {
+    async (targetPage = page, { signal } = {}) => {
       const requestToken = connectionsRequestsRef.current.begin();
       try {
         const params = new URLSearchParams({
@@ -281,12 +293,12 @@ export default function ProviderLimits() {
 
         const response = await fetch(
           `/api/providers/client?${params.toString()}`,
-          { cache: "no-store" },
+          { cache: "no-store", signal },
         );
         if (!response.ok) throw new Error("Failed to fetch connections");
 
         const data = await response.json();
-        if (!connectionsRequestsRef.current.isLatest(requestToken)) return null;
+        if (signal?.aborted || !connectionsRequestsRef.current.isLatest(requestToken)) return null;
 
         const connectionList = data.connections || [];
         const nextPagination = getSafePagination(data.pagination, pageSize);
@@ -299,6 +311,7 @@ export default function ProviderLimits() {
         setPage(getPaginationPageValue(data.pagination, targetPage));
         return connectionList;
       } catch (error) {
+        if (error?.name === "AbortError" || signal?.aborted) return null;
         if (!connectionsRequestsRef.current.isLatest(requestToken)) return null;
         console.error("Error fetching connections:", error);
         setConnections([]);
@@ -312,7 +325,7 @@ export default function ProviderLimits() {
   );
 
   // Fetch quota for a specific connection
-  const fetchQuota = useCallback(async (connectionId, provider, { force = false } = {}) => {
+  const fetchQuota = useCallback(async (connectionId, provider, { force = false, signal } = {}) => {
     setLoading((prev) => ({ ...prev, [connectionId]: true }));
     setErrors((prev) => ({ ...prev, [connectionId]: null }));
 
@@ -320,10 +333,11 @@ export default function ProviderLimits() {
       console.log(
         `[ProviderLimits] Fetching quota for ${provider} (${connectionId})`,
       );
-      const response = await fetch(`/api/usage/${connectionId}${force ? "?force=1" : ""}`, { cache: "no-store" });
+      const response = await fetch(`/api/usage/${connectionId}${force ? "?force=1" : ""}`, { cache: "no-store", signal });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
+        if (signal?.aborted) return;
         const errorMsg = errorData.error || response.statusText;
 
         // Handle different error types gracefully
@@ -357,6 +371,7 @@ export default function ProviderLimits() {
       }
 
       const data = await response.json();
+      if (signal?.aborted) return;
       console.log(`[ProviderLimits] Got quota for ${provider}:`, data);
 
       // Parse quota data using provider-specific parser
@@ -375,6 +390,7 @@ export default function ProviderLimits() {
       }));
       setQuotaCache(connectionId, quotaEntry);
     } catch (error) {
+      if (error?.name === "AbortError" || signal?.aborted) return;
       console.error(
         `[ProviderLimits] Error fetching quota for ${provider} (${connectionId}):`,
         error,
@@ -384,7 +400,9 @@ export default function ProviderLimits() {
         [connectionId]: error.message || "Failed to fetch quota",
       }));
     } finally {
-      setLoading((prev) => ({ ...prev, [connectionId]: false }));
+      if (!signal?.aborted) {
+        setLoading((prev) => ({ ...prev, [connectionId]: false }));
+      }
     }
   }, []);
 
@@ -570,9 +588,11 @@ export default function ProviderLimits() {
   }, []);
 
   const refreshAll = useCallback(async (force = false) => {
-    if (refreshingAllRef.current) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
 
-    refreshingAllRef.current = true;
     setRefreshingAll(true);
 
     // Throttle Claude: poll its quota every Nth auto-tick (manual force bypasses)
@@ -582,8 +602,8 @@ export default function ProviderLimits() {
       force || conn.provider !== "claude" || tick % claudeEvery === 0;
 
     try {
-      const visibleConnections = await fetchConnections(page);
-      if (!visibleConnections) return;
+      const visibleConnections = await fetchConnections(page, { signal });
+      if (signal.aborted || !visibleConnections) return;
 
       setLoading(buildLoadingState(visibleConnections));
       setErrors((prev) =>
@@ -593,27 +613,36 @@ export default function ProviderLimits() {
         filterQuotaStateByConnections(prev, visibleConnections),
       );
 
-      await Promise.all(
-        visibleConnections
-          .filter(shouldFetch)
-          .map((conn) => fetchQuota(conn.id, conn.provider)),
+      await runWithConcurrency(
+        visibleConnections.filter(shouldFetch),
+        (conn) => fetchQuota(conn.id, conn.provider, { signal }),
+        signal,
       );
+      if (signal.aborted) return;
 
       setLastUpdated(new Date());
     } catch (error) {
+      if (error?.name === "AbortError" || signal.aborted) return;
       console.error("Error refreshing all providers:", error);
     } finally {
-      refreshingAllRef.current = false;
-      setRefreshingAll(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setRefreshingAll(false);
+      }
     }
   }, [fetchConnections, fetchQuota, page]);
 
   useEffect(() => {
     let cancelled = false;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+
     const initializeData = async () => {
       setConnectionsLoading(true);
-      const visibleConnections = await fetchConnections(page);
-      if (cancelled) return;
+      const visibleConnections = await fetchConnections(page, { signal });
+      if (cancelled || signal.aborted) return;
       setConnectionsLoading(false);
       if (!visibleConnections) return;
 
@@ -626,16 +655,20 @@ export default function ProviderLimits() {
         filterQuotaStateByConnections(prev, visibleConnections),
       );
 
-      await Promise.all(
-        visibleConnections.map((conn) => fetchQuota(conn.id, conn.provider)),
+      await runWithConcurrency(
+        visibleConnections,
+        (conn) => fetchQuota(conn.id, conn.provider, { signal }),
+        signal,
       );
-      if (cancelled) return;
+      if (cancelled || signal.aborted) return;
       setLastUpdated(new Date());
     };
 
     initializeData();
     return () => {
       cancelled = true;
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, [fetchConnections, fetchQuota, page]);
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
 
 export default function ProviderIcon({
@@ -15,11 +15,23 @@ export default function ProviderIcon({
   const providerName = providerId || (src ? String(src).match(/^\/providers\/([^/.]+)/i)?.[1] : null);
   const effectiveSrc = providerName ? getProviderIconSrc(providerName) : src;
   const [failedSrc, setFailedSrc] = useState(null);
+  const imgRef = useRef(null);
   const errored = effectiveSrc != null && failedSrc === effectiveSrc;
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (effectiveSrc && el && el.complete && el.naturalWidth === 0) {
+      if (providerName) markProviderIconMissing(providerName);
+      setFailedSrc(effectiveSrc);
+    }
+  }, [effectiveSrc, providerName]);
+
+  const a11yProps = alt ? { role: "img", "aria-label": alt } : { "aria-hidden": true };
 
   if (providerName === "a6api" || providerName === "a6api-cli") {
     return (
       <span
+        {...a11yProps}
         className={`inline-flex items-center justify-center font-bold rounded-full ${className}`.trim()}
         style={{
           width: size,
@@ -45,6 +57,7 @@ export default function ProviderIcon({
   if (!effectiveSrc || errored) {
     return (
       <span
+        {...a11yProps}
         className={`inline-flex items-center justify-center font-bold rounded-lg ${className}`.trim()}
         style={{
           width: size,
@@ -60,6 +73,7 @@ export default function ProviderIcon({
 
   return (
     <img
+      ref={imgRef}
       src={effectiveSrc}
       alt={alt}
       width={size}

@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const net = require("node:net");
 const test = require("node:test");
+const zlib = require("node:zlib");
 
 test("serves h2c POST requests as HTTP/1.1", async () => {
   const originalCreateServer = http.createServer;
@@ -112,6 +113,125 @@ test("preserves chunked h2c request bodies", async () => {
 
     assert.match(response, /^HTTP\/1\.1 200 OK\r\n/);
     assert.match(response, /\r\n\r\nok$/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    http.createServer = originalCreateServer;
+  }
+});
+
+test("gzips >64KB streamed responses with drain backpressure and bypasses excluded routes/cases", async () => {
+  const originalCreateServer = http.createServer;
+  delete require.cache[require.resolve("../../custom-server.js")];
+  require("../../custom-server.js");
+
+  const largeChunk = Buffer.alloc(32 * 1024, "a");
+  const expectedLarge = Buffer.concat([largeChunk, largeChunk, largeChunk]);
+  let sawBackpressure = false;
+  let sawDrain = false;
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/dashboard/large") {
+      res.writeHead(200, [
+        "Content-Type", "text/html; charset=utf-8",
+        "Content-Length", "999999",
+        "Set-Cookie", "a=1",
+        "Set-Cookie", "b=2",
+      ]);
+      const chunks = [largeChunk, largeChunk, largeChunk];
+      const pump = () => {
+        while (chunks.length) {
+          if (!res.write(chunks.shift())) {
+            sawBackpressure = true;
+            res.once("drain", () => {
+              sawDrain = true;
+              pump();
+            });
+            return;
+          }
+        }
+        res.end();
+      };
+      pump();
+      return;
+    }
+    if (req.url === "/empty") {
+      res.writeHead(204, { "Content-Type": "text/html" });
+      res.end();
+      return;
+    }
+    if (req.url === "/not-modified") {
+      res.writeHead(304, { "Content-Type": "text/html" });
+      res.end();
+      return;
+    }
+    if (req.url === "/events") {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end("data: hi\n\n");
+      return;
+    }
+    if (req.url.startsWith("/api/v1/")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"ok":true}');
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(req.method === "HEAD" ? undefined : "plain");
+  });
+
+  const request = (port, path, { method = "GET", acceptEncoding = "gzip" } = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1",
+        port,
+        path,
+        method,
+        headers: { "Accept-Encoding": acceptEncoding },
+      }, (res) => {
+        const body = [];
+        res.on("data", (c) => body.push(c));
+        res.on("end", () => resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(body),
+        }));
+      });
+      req.setTimeout(2_000, () => {
+        req.destroy(new Error(`request timed out: ${method} ${path}`));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const port = server.address().port;
+
+    const large = await request(port, "/dashboard/large");
+    assert.equal(large.status, 200);
+    assert.equal(large.headers["content-encoding"], "gzip");
+    assert.equal(large.headers["content-length"], undefined);
+    assert.match(String(large.headers.vary), /accept-encoding/i);
+    assert.deepEqual(large.headers["set-cookie"], ["a=1", "b=2"]);
+    assert.deepEqual(zlib.gunzipSync(large.body), expectedLarge);
+    assert.equal(sawBackpressure, true);
+    assert.equal(sawDrain, true);
+
+    for (const [path, opts, expectedBody] of [
+      ["/api/v1/chat/completions", {}, '{"ok":true}'],
+      ["/dashboard/stream", {}, "plain"],
+      ["/events", {}, "data: hi\n\n"],
+      ["/dashboard", { acceptEncoding: "gzip;q=0" }, "plain"],
+      ["/dashboard", { method: "HEAD" }, ""],
+      ["/empty", {}, ""],
+      ["/not-modified", {}, ""],
+    ]) {
+      const r = await request(port, path, opts);
+      assert.equal(r.headers["content-encoding"], undefined, `${opts.method || "GET"} ${path}`);
+      assert.equal(r.body.toString("utf8"), expectedBody, `${opts.method || "GET"} ${path}`);
+    }
   } finally {
     await new Promise((resolve) => server.close(resolve));
     http.createServer = originalCreateServer;

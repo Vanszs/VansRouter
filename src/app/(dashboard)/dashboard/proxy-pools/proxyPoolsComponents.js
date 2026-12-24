@@ -228,7 +228,9 @@ export function PoolRow({ pool, selected, testing, onSelect, onToggle, onTest, o
           <div className="flex items-center gap-2 flex-wrap">
             <p className="min-w-0 max-w-full truncate text-sm font-medium sm:max-w-[18rem]">{pool.name}</p>
             <Badge variant={getStatusVariant(pool.testStatus)} size="sm" dot>{pool.testStatus || "unknown"}</Badge>
-            <Badge variant={pool.isActive ? "success" : "default"} size="sm">{pool.isActive ? "active" : "inactive"}</Badge>
+            {(!pool.isActive || pool.testStatus !== "active") && (
+              <Badge variant={pool.isActive ? "success" : "default"} size="sm">{pool.isActive ? "active" : "inactive"}</Badge>
+            )}
             {pool.type === "vercel" && <Badge variant="default" size="sm">vercel relay</Badge>}
             {pool.type === "cloudflare" && <Badge variant="default" size="sm">cloudflare relay</Badge>}
             <Badge variant="default" size="sm">{pool.boundConnectionCount || 0} bound</Badge>

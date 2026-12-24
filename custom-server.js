@@ -2,9 +2,168 @@ const http = require("http");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+const zlib = require("zlib");
 const { assertProductionSecrets } = require("./runtime-secrets.cjs");
 
 assertProductionSecrets();
+
+const COMPRESSIBLE_CONTENT_TYPE_RE = /^(?:text\/(?:html|css|x-component)|(?:application|text)\/javascript|application\/json)(?:;|$)/i;
+
+function acceptsGzip(header) {
+  if (!header) return false;
+  return String(header).toLowerCase().split(",").some((part) => {
+    const [enc, ...params] = part.split(";").map((s) => s.trim());
+    if (enc !== "gzip") return false;
+    const qParam = params.find((p) => p.startsWith("q="));
+    return !qParam || Number.parseFloat(qParam.slice(2)) > 0;
+  });
+}
+
+function appendVary(res, value) {
+  const existing = res.getHeader("vary");
+  if (!existing) {
+    res.setHeader("Vary", value);
+    return;
+  }
+  const parts = String(existing).split(",").map((s) => s.trim().toLowerCase());
+  if (!parts.includes(value.toLowerCase())) {
+    res.setHeader("Vary", `${existing}, ${value}`);
+  }
+}
+
+function applyHeaders(res, headers) {
+  if (!headers || typeof headers !== "object") return;
+  if (!Array.isArray(headers)) {
+    for (const [key, val] of Object.entries(headers)) {
+      if (val !== undefined) res.setHeader(key, val);
+    }
+    return;
+  }
+  const grouped = new Map();
+  for (let i = 0; i < headers.length - 1; i += 2) {
+    const val = headers[i + 1];
+    if (val === undefined) continue;
+    const key = String(headers[i]);
+    const lk = key.toLowerCase();
+    const entry = grouped.get(lk);
+    if (!entry) grouped.set(lk, { key, val });
+    else if (Array.isArray(entry.val)) entry.val.push(val);
+    else entry.val = [entry.val, val];
+  }
+  for (const { key, val } of grouped.values()) res.setHeader(key, val);
+}
+
+function attachGzipCompression(req, res) {
+  if (req.method === "HEAD" || !acceptsGzip(req.headers["accept-encoding"])) return;
+  const rawUrl = req.url || "/";
+  const qIndex = rawUrl.indexOf("?");
+  const urlPath = qIndex === -1 ? rawUrl : rawUrl.slice(0, qIndex);
+  if (urlPath.startsWith("/api/v1/") || urlPath.endsWith("/stream")) return;
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  const origWriteHead = res.writeHead.bind(res);
+  const origFlushHeaders = res.flushHeaders.bind(res);
+
+  let decided = false;
+  let ended = false;
+  let gzip = null;
+  let endCb = null;
+  let waitingGzipDrain = false;
+
+  const decide = () => {
+    if (decided) return;
+    decided = true;
+    const status = res.statusCode;
+    if (res.headersSent || status < 200 || status === 204 || status === 304) return;
+    if (res.getHeader("content-encoding")) return;
+    const ct = res.getHeader("content-type");
+    const contentType = Array.isArray(ct) ? ct[0] : ct;
+    if (!contentType || !COMPRESSIBLE_CONTENT_TYPE_RE.test(String(contentType).trim())) return;
+
+    res.removeHeader("content-length");
+    res.setHeader("Content-Encoding", "gzip");
+    appendVary(res, "Accept-Encoding");
+
+    gzip = zlib.createGzip();
+    gzip.on("data", (chunk) => {
+      if (res.destroyed || res.writableEnded) return;
+      if (!origWrite(chunk)) {
+        gzip.pause();
+        res.once("drain", () => {
+          if (!gzip.destroyed) gzip.resume();
+        });
+      }
+    });
+    gzip.on("drain", () => {
+      if (waitingGzipDrain) {
+        waitingGzipDrain = false;
+        if (!res.destroyed && !res.writableEnded) res.emit("drain");
+      }
+    });
+    gzip.on("end", () => {
+      if (!res.destroyed && !res.writableEnded) {
+        endCb ? origEnd(endCb) : origEnd();
+      }
+    });
+    gzip.on("error", (err) => {
+      if (!res.destroyed) res.destroy(err);
+    });
+    res.once("close", () => {
+      if (!gzip.destroyed) gzip.destroy();
+    });
+  };
+
+  res.writeHead = function (statusCode, maybeMessage, maybeHeaders) {
+    const statusMessage = typeof maybeMessage === "string" ? maybeMessage : undefined;
+    const headersArg = statusMessage !== undefined ? maybeHeaders : maybeMessage;
+    if (!res.headersSent) {
+      applyHeaders(res, headersArg);
+      res.statusCode = statusCode;
+      decide();
+    }
+    return statusMessage !== undefined
+      ? origWriteHead(statusCode, statusMessage)
+      : origWriteHead(statusCode);
+  };
+
+  res.flushHeaders = function () {
+    decide();
+    return origFlushHeaders();
+  };
+
+  res.write = function (chunk, encoding, cb) {
+    decide();
+    if (!gzip) return origWrite(chunk, encoding, cb);
+    if (chunk === undefined || chunk === null) return true;
+    const ok = gzip.write(chunk, encoding, cb);
+    if (!ok) waitingGzipDrain = true;
+    return ok;
+  };
+
+  res.end = function (chunk, encoding, cb) {
+    decide();
+    if (!gzip) return origEnd(chunk, encoding, cb);
+    if (ended) return res;
+    ended = true;
+    if (typeof chunk === "function") {
+      endCb = chunk;
+      chunk = undefined;
+      encoding = undefined;
+    } else if (typeof encoding === "function") {
+      endCb = encoding;
+      encoding = undefined;
+    } else if (cb) {
+      endCb = cb;
+    }
+    if (chunk !== undefined && chunk !== null) {
+      gzip.end(chunk, encoding);
+    } else {
+      gzip.end();
+    }
+    return res;
+  };
+}
 
 const MAX_H2C_BODY_BYTES = 64 * 1024 * 1024;
 const H2C_CRLF = Buffer.from("\r\n");
@@ -85,6 +244,7 @@ http.createServer = (...args) => {
     req.headers["x-9r-real-ip"] = ip;
     req.headers["x-9r-peer-token"] = PEER_TOKEN;
     if (viaProxy) req.headers["x-9r-via-proxy"] = "1";
+    attachGzipCompression(req, res);
     return handler(req, res);
   };
   const server = origCreate(...rest, wrapped);
