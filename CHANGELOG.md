@@ -1,3 +1,45 @@
+# v0.93.1 (2026-12-24)
+
+Fixes HTTP/1.1 connection starvation that made `/dashboard/endpoint` appear stuck on loading skeletons after visiting `/dashboard/quota`, adds non-SSE gzip response compression in `custom-server.js`, cuts `/api/providers` payload for ACL resolution via `?summary=1`, cleans up dashboard UI/accessibility anomalies, and makes GitHub Release creation idempotent in the release workflow.
+
+## Performance & Reliability
+
+- **Quota Tracker connection starvation fix** (`src/app/(dashboard)/dashboard/usage/components/ProviderLimits/index.js`): added an `AbortController` ref to cancel in-flight `/api/usage/[connectionId]` and `/api/providers/client` requests on refresh or unmount, replaced unbounded `Promise.all` with module-scope `runWithConcurrency` capped at 4 concurrent requests, and removed dead `refreshingAllRef` state. Eliminates HTTP/1.1 6-connection exhaustion when navigating away from `/dashboard/quota` back to `/dashboard/endpoint`.
+- **Lean ACL provider summary** (`src/app/api/providers/route.js`): added `?summary=1` returning only `{ provider, alias }` connection entries alongside `aliasMap` and `providers` (skips `getProviderNodes()` and full connection serialization). Cuts `/dashboard/endpoint` transfer for `/api/providers` from **968,171 B** to **5,073 B** gzipped (`58,067 B` raw) while leaving the default response unchanged.
+- **Endpoint abort & error safety** (`src/app/(dashboard)/dashboard/endpoint/EndpointPageClient.js`): switched `fetchData` to `/api/providers?summary=1`, propagated an unmount `AbortController` into `fetchData`, `loadSettings`, and `refreshHeadroomStatus`, and moved `keysRes.json()` inside `if (keysRes.ok)` so non-JSON errors do not abort sibling loads.
+- **Non-SSE gzip compression** (`custom-server.js`): added stdlib `zlib.createGzip()` wrapper (`attachGzipCompression`) with `acceptsGzip` (`q=0` respected), `appendVary`, and `applyHeaders` for compressible `text/html`, `text/css`, `application/javascript`, `text/javascript`, `application/json`, and `text/x-component` responses. Excludes `HEAD`, `204`/`304`, `/api/v1/`, `*/stream`, pre-encoded responses, and `text/event-stream`, and forwards `gzip.on("drain")` to `res.emit("drain")` to prevent backpressure deadlocks on >64KB streamed chunks. Note: `next.config.mjs` rewrites `/v1/*` to `/api/v1/*`, so non-SSE JSON on `/v1/*` is still eligible for gzip while SSE bypasses via `Content-Type`.
+- **Dev-safe static cache header** (`next.config.mjs`): gated the `/_next/static/:path*` `Cache-Control: immutable` header with `process.env.NODE_ENV !== "development"` so dev HMR chunks are not cached indefinitely.
+
+## Frontend & Accessibility
+
+- **Dashboard shell & prefetch cleanup** (`src/shared/components/layouts/DashboardLayout.js`, `Sidebar.js`, `Header.js`, `HeaderMenu.js`): removed `key={pathname}` on `<Header>` to stop full remounts and `/api/auth/status` refetches on every route change, reset inner scroll container `scrollTop = 0` on `pathname` changes, added `prefetch={false}` to all 7 sidebar `<Link>` elements, changed mobile `<aside>` from `min-h-full` to `h-full`, lazy-loaded `DonateModal` via `next/dynamic`, and gated `DonateModal`/`ChangelogModal` mounting on open state.
+- **Dead polling removal** (`src/app/(dashboard)/dashboard/providers/components/ModelAvailabilityBadge.js`): removed unreachable 30s `/api/models/availability` polling, `useNotificationStore` subscription, and commented-out trigger dead code; retained a `null`-returning stub export.
+- **Provider icons & fallback accessibility** (`src/shared/components/ProviderIcon.js`, `src/shared/utils/providerIcon.js`, `open-sse/providers/registry/selfhosted-{embedding,stt,tts}.js`): added `imgRef` check for SSR-failed images (`complete && naturalWidth === 0`), added `role="img"` / `aria-label` (or `aria-hidden`) parity on `a6api` and fallback `<span>` elements, short-circuited dynamic `openai-compatible-*` / `anthropic-compatible-*` icon lookups to avoid 404 requests, and changed invisible `#ffffffff` fallback colors to `#64748B`.
+- **Endpoint & dashboard UI fixes**:
+  - Added distinct `aria-label` attributes for Tunnel/Tailscale/Local endpoint URL inputs and copy buttons (`EndpointPageClient.js`, `EndpointRow.js`).
+  - Moved `src/app/dashboard/settings/pricing/page.js` into `src/app/(dashboard)/dashboard/settings/pricing/page.js` so it inherits `DashboardLayout` and the dashboard error boundary.
+  - Added missing `Header.js` `getPageInfo` entries for `/pxpipe` and `/settings/pricing` (using subset-included `savings` icon).
+  - Removed duplicate `⚠️` prefix from `RISK_NOTICE` (`src/shared/constants/providersDisplay.js`).
+  - Deduplicated repeated `active` badges (`proxyPoolsComponents.js`) and duplicate body `<h1>` headings (`proxy-pools/page.js`, `proxy-fitness/page.js`).
+  - Widened combo strategy selector from `sm:w-[200px]` to `sm:w-[228px]` (`combos/page.js`) so `"Fusion — panel + judge"` no longer clips.
+
+## Release Infrastructure
+
+- Created GitHub Release idempotently from the matching `CHANGELOG.md` section after GHCR promotion (`36c76852`).
+
+## Tests & Verification
+
+- Added gzip streaming test in `tests/unit/custom-server-h2c.test.cjs` verifying >64KB streamed gzip with backpressure `drain`, duplicate `Set-Cookie` array headers, `Vary: Accept-Encoding`, and bypass rules (`HEAD`, `204`, `304`, `gzip;q=0`, `/api/v1/`, `*/stream`, `text/event-stream`).
+- `git -c core.whitespace=cr-at-eol diff --check`: clean.
+- `npm run lint:undef`: `no-undef lint: clean`.
+- `npm run test:server`: **3 passed | 0 failed** (3 tests).
+- `DATA_DIR=$(mktemp -d) npm test`: **601 passed | 19 skipped (620 files)** / **6267 passed | 123 skipped | 1 todo (6391 tests)**, exit `0`.
+- `SKIP_PREBUILD_LINT=1 npm run build`: pass (`✅ build complete`).
+- Live local verification against production build on `http://localhost:20128`:
+  - Authenticated Lighthouse `/dashboard/endpoint`: mobile Perf **73 → 82** (LCP **13.4s → 4.0s**, transfer **2.59 MB → 395 KB**, unused JS **418.7 → 53.0 KiB**, A11y **90 → 96**); desktop Perf **87 → 99** (LCP **2.5s → 0.8s**, A11y **90 → 96**).
+  - Playwright sidebar repro & sweep: `blankCaptured` **true → false**, `stuckRows` **4 → 0**, `scrollTop` **40 → 0**, **21/21** sidebar routes and **69/69** provider detail pages passed with **0 `pageerror`** and **0 HTTP `5xx`**, and **18/18** screenshots checked (`brokenImgs: []`, no horizontal overflow).
+- Not live-verified in this environment: the 19 skipped real-provider/e2e/benchmark test files requiring external credentials or services, and `ChangelogModal` trigger interaction (manual locator timed out; `DonateModal` and `KeyAclModal` verified open).
+
 # v0.93.0 (2026-12-20)
 
 Syncs upstream `decolua/9router` `v0.5.119..v0.6.3` in audited waves while preserving VansRouter customizations (multi-connection custom nodes, ACL, ZCode, Ponytail/Caveman/pxpipe, branding, and `allowRemoteNoApiKey`), reverts OpenCode Free WARP egress rotation, hardens auth/SSRF/OAuth boundaries, fixes `node:sqlite` fallback for volume migration, and moves CVE overrides to `pnpm.overrides`.
