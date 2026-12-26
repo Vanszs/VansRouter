@@ -192,19 +192,40 @@ describe("P0 #2: authorizeModalityRequest enforcement", () => {
 // A presented key must keep its allow-list even when requireApiKey is off.
 describe("requireApiKey=false still honors a presented API key", () => {
   const savedEnv = process.env.DATA_DIR;
+  const savedAllowTemp = process.env.DATA_DIR_ALLOW_TEMP;
   let tmpDir;
+  let fetchSpy;
+
+  async function resetDbAdapter() {
+    const existing = global._dbAdapter;
+    if (existing) {
+      const inst = existing.instance || await existing.initPromise?.catch(() => null);
+      try { inst?.close?.(); } catch {}
+      global._dbAdapter = undefined;
+    }
+  }
 
   beforeEach(async () => {
+    await resetDbAdapter();
     tmpDir = mkdtempSync(path.join(tmpdir(), "vr-key-scope-"));
     process.env.DATA_DIR = tmpDir;
+    process.env.DATA_DIR_ALLOW_TEMP = "1";
+    fetchSpy = vi.fn(() => {
+      throw new Error("Unexpected outbound fetch in unit test");
+    });
+    vi.stubGlobal("fetch", fetchSpy);
     vi.resetModules();
     const { __resetInternalTrustCacheForTests } = await import("../../src/sse/services/internalTrust.js");
     __resetInternalTrustCacheForTests();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await resetDbAdapter();
     if (savedEnv === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = savedEnv;
+    if (savedAllowTemp === undefined) delete process.env.DATA_DIR_ALLOW_TEMP;
+    else process.env.DATA_DIR_ALLOW_TEMP = savedAllowTemp;
+    vi.unstubAllGlobals();
     rmSync(tmpDir, { recursive: true, force: true });
     vi.restoreAllMocks();
   });
@@ -415,7 +436,10 @@ describe("requireApiKey=false still honors a presented API key", () => {
     }));
     const body = await res.json().catch(() => ({}));
     expect(String(body.error?.message || body.message || "")).not.toMatch(/Provider "xai" is not allowed/i);
-    expect(res.status).not.toBe(403);
+    expect(res.status).toBe(404);
+    // Catalog fetches may be attempted inside isModelAllowed (blocked by fetchSpy),
+    // but no outbound request should ever be made to xAI.
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("x.ai"))).toBe(false);
   });
 
   it("enforces key ACL on Gemini native TTS when requireApiKey is off", async () => {
