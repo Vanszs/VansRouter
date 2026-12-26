@@ -443,7 +443,7 @@ describe("requireApiKey=false still honors a presented API key", () => {
   });
 
   it("enforces key ACL on Gemini native TTS when requireApiKey is off", async () => {
-    const { key } = await setupScopedKey();
+    const { db, key } = await setupScopedKey();
     const geminiNative = await import("../../src/app/api/v1beta/models/[...path]/route.js");
     const ttsBody = JSON.stringify({
       contents: [{ parts: [{ text: "hello" }] }],
@@ -462,7 +462,24 @@ describe("requireApiKey=false still honors a presented API key", () => {
         ctx,
       );
       expect(res.status).toBe(403);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
     }
+
+    const expired = await db.createApiKey("expired-tts", "m1", {
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const expRes = await geminiNative.POST(
+      requestWithTransport(
+        "http://localhost/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+        "x-goog-api-key",
+        expired.key,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: ttsBody },
+      ),
+      ctx,
+    );
+    expect(expRes.status).toBe(401);
+    expect(expRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(expRes.headers.get("x-should-retry")).toBe("false");
 
     const openRes = await geminiNative.POST(
       new Request("http://localhost/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
