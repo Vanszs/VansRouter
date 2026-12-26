@@ -551,7 +551,7 @@ export async function releaseRateLimitFromUsage(connectionId, usage, readStarted
 }
 
 function keyLimitResponse(status, type, code, message, retryAfterSec = null, extraHeaders = null) {
-  const headers = { ...extraHeaders, "Content-Type": "application/json", "x-should-retry": "false" };
+  const headers = { "Access-Control-Allow-Origin": "*", ...extraHeaders, "Content-Type": "application/json", "x-should-retry": "false" };
   if (retryAfterSec !== null) headers["Retry-After"] = String(retryAfterSec);
   return new Response(JSON.stringify({ error: { message, type, code } }), { status, headers });
 }

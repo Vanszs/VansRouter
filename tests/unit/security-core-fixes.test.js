@@ -324,6 +324,7 @@ describe("requireApiKey=false still honors a presented API key", () => {
       { kind: "llm" },
     );
     expect(expRes.error?.status).toBe(401);
+    expect(expRes.error?.headers.get("Access-Control-Allow-Origin")).toBe("*");
     const capRes = await auth.authorizeModalityRequest(
       new Request("http://localhost/v1/chat/completions", {
         headers: { Authorization: `Bearer ${capped.key}` },
@@ -331,6 +332,7 @@ describe("requireApiKey=false still honors a presented API key", () => {
       { kind: "llm" },
     );
     expect(capRes.error?.status).toBe(429);
+    expect(capRes.error?.headers.get("Access-Control-Allow-Origin")).toBe("*");
   });
 
   it("still requires a key when requireApiKey is on", async () => {
