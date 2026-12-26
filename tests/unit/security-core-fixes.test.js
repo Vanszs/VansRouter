@@ -189,6 +189,347 @@ describe("P0 #2: authorizeModalityRequest enforcement", () => {
   });
 });
 
+// A presented key must keep its allow-list even when requireApiKey is off.
+describe("requireApiKey=false still honors a presented API key", () => {
+  const savedEnv = process.env.DATA_DIR;
+  let tmpDir;
+
+  beforeEach(async () => {
+    tmpDir = mkdtempSync(path.join(tmpdir(), "vr-key-scope-"));
+    process.env.DATA_DIR = tmpDir;
+    vi.resetModules();
+    const { __resetInternalTrustCacheForTests } = await import("../../src/sse/services/internalTrust.js");
+    __resetInternalTrustCacheForTests();
+  });
+
+  afterEach(() => {
+    if (savedEnv === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = savedEnv;
+    rmSync(tmpDir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  async function setupScopedKey() {
+    const db = await import("../../src/lib/db/index.js");
+    await db.updateSettings({ requireApiKey: false });
+    const key = await db.createApiKey("grok-only", "m1");
+    await db.updateApiKey(key.id, {
+      allowedProviders: ["xai"],
+      allowedKinds: ["llm"],
+      allowedCombos: [],
+    });
+    const auth = await import("../../src/sse/services/auth.js");
+    return { db, key, auth };
+  }
+
+  function requestWithTransport(baseUrl, transport, apiKey, init = {}) {
+    const url = transport === "query"
+      ? `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}key=${encodeURIComponent(apiKey)}`
+      : baseUrl;
+    const headers = { ...(init.headers || {}) };
+    if (transport === "bearer") headers.Authorization = `Bearer ${apiKey}`;
+    else if (transport === "x-api-key") headers["x-api-key"] = apiKey;
+    else if (transport === "x-goog-api-key") headers["x-goog-api-key"] = apiKey;
+    return new Request(url, { ...init, headers });
+  }
+
+  it.each(["bearer", "x-api-key", "x-goog-api-key", "query"])(
+    "loads the scoped key from %s and denies a disallowed kind",
+    async (transport) => {
+      const { key, auth } = await setupScopedKey();
+      const denied = await auth.authorizeModalityRequest(
+        requestWithTransport("http://localhost/v1/search", transport, key.key),
+        { kind: "webSearch" },
+      );
+      expect(denied.error?.status).toBe(403);
+      const allowed = await auth.authorizeModalityRequest(
+        requestWithTransport("http://localhost/v1/chat/completions", transport, key.key),
+        { kind: "llm" },
+      );
+      expect(allowed.error).toBeUndefined();
+      expect(allowed.apiKeyInfo?.id).toBe(key.id);
+      expect(await auth.isProviderAllowed(allowed.apiKeyInfo, "xai")).toBe(true);
+      expect(await auth.isProviderAllowed(allowed.apiKeyInfo, "github")).toBe(false);
+    },
+  );
+
+  it("keeps a no-key request unrestricted", async () => {
+    const db = await import("../../src/lib/db/index.js");
+    await db.updateSettings({ requireApiKey: false });
+    const auth = await import("../../src/sse/services/auth.js");
+    const open = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions"),
+      { kind: "llm" },
+    );
+    expect(open.error).toBeUndefined();
+    expect(open.apiKeyInfo).toBeNull();
+  });
+
+  it("does not reject an unknown key when requireApiKey is off", async () => {
+    const db = await import("../../src/lib/db/index.js");
+    await db.updateSettings({ requireApiKey: false });
+    const auth = await import("../../src/sse/services/auth.js");
+    const open = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions", {
+        headers: { Authorization: "Bearer sk-unknown" },
+      }),
+      { kind: "llm" },
+    );
+    expect(open.error).toBeUndefined();
+    expect(open.apiKeyInfo).toBeNull();
+  });
+
+  it("rejects an expired or over-quota presented key even when requireApiKey is off", async () => {
+    const db = await import("../../src/lib/db/index.js");
+    await db.updateSettings({ requireApiKey: false });
+    const expired = await db.createApiKey("expired-k", "m1", {
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const capped = await db.createApiKey("capped-k", "m1", {
+      limit: { type: "tokens", value: 10, reset: "never" },
+    });
+    await db.saveRequestUsage({
+      provider: "xai",
+      model: "grok-4.7",
+      apiKey: capped.key,
+      tokens: { prompt_tokens: 10, completion_tokens: 5 },
+      status: "success",
+    });
+    const auth = await import("../../src/sse/services/auth.js");
+    const expRes = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions", {
+        headers: { Authorization: `Bearer ${expired.key}` },
+      }),
+      { kind: "llm" },
+    );
+    expect(expRes.error?.status).toBe(401);
+    const capRes = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions", {
+        headers: { Authorization: `Bearer ${capped.key}` },
+      }),
+      { kind: "llm" },
+    );
+    expect(capRes.error?.status).toBe(429);
+  });
+
+  it("still requires a key when requireApiKey is on", async () => {
+    const db = await import("../../src/lib/db/index.js");
+    await db.updateSettings({ requireApiKey: true });
+    const auth = await import("../../src/sse/services/auth.js");
+    const missing = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions"),
+      { kind: "llm" },
+    );
+    expect(missing.error?.status).toBe(401);
+  });
+
+  it("filters /v1/models to the allowed provider across all key transports", async () => {
+    const { db, key } = await setupScopedKey();
+    // Seed an active xai connection before the first buildModelsList call so
+    // the assertion verifies allowed xAI models stay visible (not vacuously []).
+    await db.createProviderConnection({
+      provider: "xai",
+      authType: "apikey",
+      name: "xai-test",
+      apiKey: "xai-fake",
+      isActive: true,
+    });
+    const models = await import("../../src/app/api/v1/models/route.js");
+    const openRes = await models.GET(new Request("http://localhost/v1/models", {
+      headers: { "x-9r-internal-models-fetch": "1" },
+    }));
+    expect(openRes.status).toBe(200);
+    const openRows = (await openRes.json()).data || [];
+    expect(openRows.some((row) => row.owned_by === "xai")).toBe(true);
+    expect(openRows.some((row) => row.owned_by !== "xai")).toBe(true);
+
+    for (const transport of ["bearer", "x-api-key", "x-goog-api-key", "query"]) {
+      const scopedRes = await models.GET(requestWithTransport(
+        "http://localhost/v1/models",
+        transport,
+        key.key,
+        { headers: { "x-9r-internal-models-fetch": "1" } },
+      ));
+      expect(scopedRes.status).toBe(200);
+      const scopedRows = (await scopedRes.json()).data || [];
+      expect(scopedRows.length).toBeGreaterThan(0);
+      expect(scopedRows.every((row) => row.owned_by === "xai")).toBe(true);
+      expect(scopedRows.length).toBeLessThan(openRows.length);
+    }
+  });
+
+  it("denies disallowed chat models and combos across all key transports", async () => {
+    const { db, key } = await setupScopedKey();
+    await db.createCombo({ name: "restricted-combo", models: ["xai/grok-4.7"] });
+    const { handleChat } = await import("../../src/sse/handlers/chat.js");
+    for (const transport of ["bearer", "x-api-key", "x-goog-api-key", "query"]) {
+      const res = await handleChat(requestWithTransport(
+        "http://localhost/v1/chat/completions",
+        transport,
+        key.key,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: "github/gpt-4o-mini",
+            messages: [{ role: "user", content: "hi" }],
+            stream: false,
+          }),
+        },
+      ));
+      expect(res.status).toBe(403);
+      const body = await res.json();
+      expect(String(body.error?.message || body.message || "")).toMatch(/not allowed/i);
+    }
+    const comboRes = await handleChat(requestWithTransport(
+      "http://localhost/v1/chat/completions",
+      "x-goog-api-key",
+      key.key,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "restricted-combo",
+          messages: [{ role: "user", content: "hi" }],
+          stream: false,
+        }),
+      },
+    ));
+    expect(comboRes.status).toBe(403);
+  });
+
+  it("does not deny chat for an allowed xAI model at the provider check", async () => {
+    const { key } = await setupScopedKey();
+    const { handleChat } = await import("../../src/sse/handlers/chat.js");
+    const res = await handleChat(new Request("http://localhost/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key.key}`,
+      },
+      body: JSON.stringify({
+        model: "xai/grok-4.7",
+        messages: [{ role: "user", content: "hi" }],
+        stream: false,
+      }),
+    }));
+    const body = await res.json().catch(() => ({}));
+    expect(String(body.error?.message || body.message || "")).not.toMatch(/Provider "xai" is not allowed/i);
+    expect(res.status).not.toBe(403);
+  });
+
+  it("enforces key ACL on Gemini native TTS when requireApiKey is off", async () => {
+    const { key } = await setupScopedKey();
+    const geminiNative = await import("../../src/app/api/v1beta/models/[...path]/route.js");
+    const ttsBody = JSON.stringify({
+      contents: [{ parts: [{ text: "hello" }] }],
+      generationConfig: { responseModalities: ["AUDIO"] },
+    });
+    const ctx = { params: Promise.resolve({ path: ["gemini-2.5-flash-preview-tts:generateContent"] }) };
+
+    for (const transport of ["bearer", "x-api-key", "x-goog-api-key", "query"]) {
+      const res = await geminiNative.POST(
+        requestWithTransport(
+          "http://localhost/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+          transport,
+          key.key,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: ttsBody },
+        ),
+        ctx,
+      );
+      expect(res.status).toBe(403);
+    }
+
+    const openRes = await geminiNative.POST(
+      new Request("http://localhost/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: ttsBody,
+      }),
+      ctx,
+    );
+    expect(openRes.status).not.toBe(401);
+    expect(openRes.status).not.toBe(403);
+  });
+
+  it("denies empty provider and kind allow-lists and handles empty Bearer", async () => {
+    const db = await import("../../src/lib/db/index.js");
+    await db.updateSettings({ requireApiKey: false });
+    const noProviders = await db.createApiKey("deny-all", "m1");
+    await db.updateApiKey(noProviders.id, { allowedProviders: [] });
+    const noKinds = await db.createApiKey("no-kinds", "m1");
+    await db.updateApiKey(noKinds.id, { allowedKinds: [] });
+    const auth = await import("../../src/sse/services/auth.js");
+
+    const loaded = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions", {
+        headers: { Authorization: `Bearer ${noProviders.key}` },
+      }),
+      { kind: "llm" },
+    );
+    expect(loaded.apiKeyInfo?.id).toBe(noProviders.id);
+    expect(await auth.isProviderAllowed(loaded.apiKeyInfo, "xai")).toBe(false);
+
+    const deniedKind = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions", {
+        headers: { Authorization: `Bearer ${noKinds.key}` },
+      }),
+      { kind: "llm" },
+    );
+    expect(deniedKind.error?.status).toBe(403);
+
+    const emptyBearer = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions", {
+        headers: { Authorization: "Bearer " },
+      }),
+      { kind: "llm" },
+    );
+    expect(emptyBearer.error).toBeUndefined();
+    expect(emptyBearer.apiKeyInfo).toBeNull();
+  });
+
+  it("respects CLI trust boundary and ignores a paused key when requireApiKey is off", async () => {
+    const { db, key, auth } = await setupScopedKey();
+    const bogus = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/search", {
+        headers: {
+          Authorization: `Bearer ${key.key}`,
+          "x-9r-cli-token": "0000000000000000",
+        },
+      }),
+      { kind: "webSearch" },
+    );
+    expect(bogus.error?.status).toBe(403);
+
+    const { getConsistentMachineId } = await import("../../src/shared/utils/machineId.js");
+    const { __resetInternalTrustCacheForTests } = await import("../../src/sse/services/internalTrust.js");
+    __resetInternalTrustCacheForTests();
+    const token = await getConsistentMachineId("9r-cli-auth");
+    const trusted = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/search", {
+        headers: {
+          Authorization: `Bearer ${key.key}`,
+          "x-9r-cli-token": token,
+        },
+      }),
+      { kind: "webSearch" },
+    );
+    expect(trusted.error).toBeUndefined();
+    expect(trusted.trustedInternal).toBe(true);
+    expect(trusted.apiKeyInfo).toBeNull();
+
+    await db.updateApiKey(key.id, { isActive: false });
+    const paused = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/chat/completions", {
+        headers: { Authorization: `Bearer ${key.key}` },
+      }),
+      { kind: "llm" },
+    );
+    expect(paused.error).toBeUndefined();
+    expect(paused.apiKeyInfo).toBeNull();
+  });
+});
+
 // ── P1 DB: disabledModels export/import, explicit limit:null, customPromptConfig presets
 describe("P1: DB export/import & settingsRepo preservation", () => {
   const savedEnv = process.env.DATA_DIR;

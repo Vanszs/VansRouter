@@ -583,18 +583,24 @@ export async function authorizeModalityRequest(request, {
   let apiKeyInfo = null;
 
   const trustedInternal = allowInternal ? await isTrustedInternalRequest(request) : false;
-  if (!trustedInternal && resolvedSettings.requireApiKey) {
-    if (!resolvedApiKey) {
+  // requireApiKey only decides whether a key is mandatory. A presented valid
+  // key still loads its allow-list, expiry, and quota when that switch is off.
+  if (!trustedInternal) {
+    if (!resolvedApiKey && resolvedSettings.requireApiKey) {
       log.warn("AUTH", "Missing API key (requireApiKey=true)");
       return { error: keyLimitResponse(HTTP_STATUS.UNAUTHORIZED, "authentication_error", "missing_api_key", "Missing API key", null, corsHeaders) };
     }
-    apiKeyInfo = await validateKey(resolvedApiKey);
-    if (!apiKeyInfo) {
-      log.warn("AUTH", "Invalid API key (requireApiKey=true)");
-      return { error: keyLimitResponse(HTTP_STATUS.UNAUTHORIZED, "authentication_error", "invalid_api_key", "Invalid API key", null, corsHeaders) };
+    if (resolvedApiKey) {
+      apiKeyInfo = await validateKey(resolvedApiKey);
+      if (!apiKeyInfo && resolvedSettings.requireApiKey) {
+        log.warn("AUTH", "Invalid API key (requireApiKey=true)");
+        return { error: keyLimitResponse(HTTP_STATUS.UNAUTHORIZED, "authentication_error", "invalid_api_key", "Invalid API key", null, corsHeaders) };
+      }
+      if (apiKeyInfo) {
+        const limitDenied = await checkKeyLimits(apiKeyInfo);
+        if (limitDenied) return { error: attachHeaders(limitDenied, corsHeaders) };
+      }
     }
-    const limitDenied = await checkKeyLimits(apiKeyInfo);
-    if (limitDenied) return { error: attachHeaders(limitDenied, corsHeaders) };
   }
 
   if (kind && !isKindAllowed(apiKeyInfo, kind)) {
@@ -644,7 +650,21 @@ export function extractApiKey(request) {
     return xApiKey;
   }
 
-  return null;
+  // Check Gemini x-goog-api-key header
+  const googleApiKey = request.headers.get("x-goog-api-key");
+  if (googleApiKey) {
+    return googleApiKey;
+  }
+
+  // Check Gemini ?key= query parameter (matches dashboardGuard.js)
+  if (request.nextUrl?.searchParams) {
+    return request.nextUrl.searchParams.get("key") || null;
+  }
+  try {
+    return request.url ? new URL(request.url).searchParams.get("key") || null : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
