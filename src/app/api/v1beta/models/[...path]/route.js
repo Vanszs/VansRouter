@@ -133,6 +133,9 @@ function extractGeminiClientApiKey(request) {
   const authHeader = request.headers.get("Authorization");
   if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
 
+  const apiKeyHeader = request.headers.get("x-api-key");
+  if (apiKeyHeader) return apiKeyHeader;
+
   const googleApiKey = request.headers.get("x-goog-api-key");
   if (googleApiKey) return googleApiKey;
 
@@ -185,15 +188,15 @@ function buildGeminiNativeUrl(requestUrl, model, action) {
 
 async function validateGeminiNativeClientKey(request, modelId) {
   const settings = await getSettings();
-  if (!settings.requireApiKey) return null;
-
   const apiKey = extractGeminiClientApiKey(request);
   if (!apiKey) {
+    if (!settings.requireApiKey) return null;
     return Response.json({ error: { message: "Missing API key" } }, { status: 401 });
   }
 
   const apiKeyInfo = await isValidApiKey(apiKey);
   if (!apiKeyInfo) {
+    if (!settings.requireApiKey) return null;
     return Response.json({ error: { message: "Invalid API key" } }, { status: 401 });
   }
 
