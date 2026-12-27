@@ -1,3 +1,33 @@
+# v0.93.3 (2026-12-27)
+
+Enforces limits and ACLs for presented API keys even when `requireApiKey` is `false` (via PR #220), consolidates API key extraction and Gemini native auth onto `authorizeModalityRequest`, prevents empty `Authorization: Bearer ` headers from shadowing fallback key headers, and closes pre-existing ACL gaps on `/v1/audio/voices` and `/v1beta/models`.
+
+## Security & Reliability
+
+- **Scoped API key enforcement when `requireApiKey=false`** (PR #220 by `@mrvishal2k2`: `ee0167ee`, `c6551dc4`, `99fdec87`, `55d24333`):
+  - `src/sse/services/auth.js`: updated `authorizeModalityRequest()` to treat `requireApiKey` as whether a key is mandatory; when a valid key is presented with `requireApiKey=false`, limits (`checkKeyLimits()`) and downstream allow-lists still apply. Added `x-goog-api-key` and `?key=` extraction to `extractApiKey()`, and defaulted `Access-Control-Allow-Origin: *` on `keyLimitResponse()`.
+  - `src/app/api/v1beta/models/[...path]/route.js`: enforced limits and ACLs on presented keys for Gemini native TTS even when `requireApiKey=false`, with CORS headers on denials.
+- **Empty `Bearer ` header fix** (`src/sse/services/auth.js`, `src/dashboardGuard.js`): trimmed `Authorization: Bearer ` tokens so blank values do not short-circuit fallback extraction (`x-api-key`, `x-goog-api-key`, `?key=`).
+- **`/v1/audio/voices` provider ACL** (`src/app/api/v1/audio/voices/route.js`): added `isProviderAllowed(auth.apiKeyInfo, provider)` check so keys allowing `tts` cannot list voices for disallowed providers (`403` with CORS headers).
+- **`/v1beta/models` kind ACL** (`src/app/api/v1beta/models/route.js`): added `isKindAllowed(apiKeyInfo, model.kind || model.type || "llm")` filtering so keys scoped to `llm` no longer list disallowed modality models (e.g. `tts`).
+
+## Auth Architecture Cleanup
+
+- **Gemini native auth consolidation** (`src/app/api/v1beta/models/[...path]/route.js`): deleted duplicate `extractGeminiClientApiKey()` and delegated `validateGeminiNativeClientKey()` directly to `authorizeModalityRequest()` (gains `isTrustedInternalRequest` bypass, removes redundant `limitDenied` response wrapping, and drops unused `checkKeyLimits`, `isKindAllowed`, and `getSettings` imports; `-30` lines net).
+- **`/v1beta/models` key extraction cleanup** (`src/app/api/v1beta/models/route.js`): deleted duplicate `extractGeminiKey()` in favor of canonical `extractApiKey()` (also enabling `x-api-key` support on `/v1beta/models`; `-13` lines net).
+
+## Tests & Verification
+
+- Updated `tests/unit/gemini-native-endpoint.test.js` mock to delegate `authorizeModalityRequest` key extraction through the real `extractApiKey()`.
+- Added isolated regression tests in `tests/unit/security-core-fixes.test.js` covering PR #220's 4 key transports (`Bearer`, `x-api-key`, `x-goog-api-key`, `?key=`), empty `Bearer ` fallback to `x-goog-api-key`, `/v1/audio/voices` provider denial (`403`), `/v1beta/models` kind filtering, and trusted internal CLI token bypass on Gemini native TTS.
+- `git -c core.whitespace=cr-at-eol diff --check`: clean (CRLFs only on untouched pre-existing `start.sh`).
+- `npm run lint:undef`: `no-undef lint: clean`.
+- `npm run lint`: `0 errors, 260 warnings` (exit `0`).
+- `npm run test:server`: **3 passed | 0 failed** (3 tests).
+- `DATA_DIR=$(mktemp -d) npm test`: **601 passed | 19 skipped (620 files)** / **6288 passed | 123 skipped | 1 todo (6412 tests)** (`111.22s`, exit `0`).
+- `SKIP_PREBUILD_LINT=1 npm run build`: pass (`✅ build complete`, exit `0`).
+- Not live-verified in this environment: the 19 skipped real-provider/e2e/benchmark test files requiring external credentials or services.
+
 # v0.93.2 (2026-12-27)
 
 Updates Antigravity and 11 subscription/OAuth provider model catalogs, aligns capabilities/pricing/thinking-level metadata, fixes Gemini 4 no-intent `thinkingBudget` injection and `gemini-nano-banana-3` image/capability/quota wiring, and removes dead token-refresh/icon/registry code.
