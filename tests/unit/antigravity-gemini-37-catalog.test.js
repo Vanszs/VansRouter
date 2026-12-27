@@ -4,13 +4,12 @@ import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.j
 import { resolveAntigravityUpstreamModel } from "../../open-sse/config/providerModels.js";
 
 describe("Antigravity Gemini 3.7 catalog", () => {
-  it("exposes all three explicit tiers without the plain alias", () => {
-    expect(antigravity.models.map(({ id }) => id)).toEqual(expect.arrayContaining([
-      "gemini-3.7-flash-high",
-      "gemini-3.7-flash-medium",
-      "gemini-3.7-flash-low",
-    ]));
-    expect(antigravity.models.map(({ id }) => id)).not.toContain("gemini-3.7-flash");
+  it("omits retired Gemini 3.7 Flash tiers from the Antigravity catalog", () => {
+    const ids = antigravity.models.map(({ id }) => id);
+    expect(ids).not.toContain("gemini-3.7-flash-high");
+    expect(ids).not.toContain("gemini-3.7-flash-medium");
+    expect(ids).not.toContain("gemini-3.7-flash-low");
+    expect(ids).not.toContain("gemini-3.7-flash");
   });
 
   it("resolves upstream capability contract", () => {
@@ -26,7 +25,7 @@ describe("Antigravity Gemini 3.7 catalog", () => {
     });
   });
 
-  it.each(["low", "medium", "high"])("maps %s to the tiered upstream model", (tier) => {
-    expect(resolveAntigravityUpstreamModel(`gemini-3.7-flash-${tier}`)).toBe("gemini-3.7-flash-tiered");
+  it.each(["low", "medium", "high"])("passes through retired %s without a tiered upstream alias", (tier) => {
+    expect(resolveAntigravityUpstreamModel(`gemini-3.7-flash-${tier}`)).toBe(`gemini-3.7-flash-${tier}`);
   });
 });

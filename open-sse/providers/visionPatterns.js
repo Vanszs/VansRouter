@@ -12,7 +12,7 @@ const SEP = "[-_/:.]";
 const NOT_VISION = new RegExp(
   [
     `(^|${SEP})(image|img)(${SEP}|$)`,
-    "stable-image", "gen[0-9]_image", "nanobanana", "imagine",
+    "stable-image", "gen[0-9]_image", "nanobanana", "nano-banana", "imagine",
     "t2v", "i2v", "flux", "dall", "sdxl", "diffusion",
     "embed", "rerank", "guard", "moderation",
     "tts", "stt", "whisper", "voice", "speech", "audio",

@@ -85,6 +85,11 @@ export function capabilitiesFromServiceKind(kind) {
   return SERVICE_KIND_CAPABILITIES[kind] || null;
 }
 
+const CLAUDE_5_6_CAPS = { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000, thinkingCanDisable: false, forcedToolChoice: false };
+const GEMINI_LONG_DECODE_CAPS = { vision: true, pdf: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536, longDecode: true };
+const AG_HELIUM_CAPS = { ...GEMINI_LONG_DECODE_CAPS, contextWindow: 524288, longDecode: false };
+const AG_HELIUM_IDS = ["gemini-helium", "gemini-helium-low", "gemini-helium-medium", "gemini-helium-high", "gemini-helium-xhigh"];
+
 /**
  * Canonical exact-id overrides — used for exceptions that patterns would
  * otherwise mis-match. Only declare deltas vs DEFAULT.
@@ -126,6 +131,8 @@ export const MODEL_CAPABILITIES = {
   "claude-opus-5.5-agentic":           { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000, thinkingCanDisable: false, forcedToolChoice: false },
   "claude-opus-5.5-thinking-agentic":  { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000, thinkingCanDisable: false, forcedToolChoice: false },
   "claude-sonnet-5.5":                 { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000, thinkingOffType: "between_tools", forcedToolChoice: false },
+  "claude-opus-5-6": CLAUDE_5_6_CAPS,
+  "claude-sonnet-5-6": CLAUDE_5_6_CAPS,
   // Opus 5.5 rejects thinking.type "disabled" and forced tool_choice (any/tool) with 400.
   "claude-opus-5-5":                   { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000, thinkingCanDisable: false, forcedToolChoice: false },
   "claude-opus-5-5-thinking":          { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000, thinkingCanDisable: false, forcedToolChoice: false },
@@ -188,14 +195,6 @@ export const MODEL_CAPABILITIES = {
     thinkingFormat: "zai",
     contextWindow: 128000,
     maxOutput: 32768,
-  },
-  "glm-4.5v": {
-    vision: true,
-    videoInput: true,
-    reasoning: true,
-    thinkingFormat: "zai",
-    contextWindow: 64000,
-    maxOutput: 16384,
   },
   // GLM-5.2 has 1M context and maxOutput 131072. An exact entry shadows the
   // *glm-5.2* pattern, so repeat its thinkingEffortSupported flag.
@@ -352,10 +351,32 @@ const CODEX_EXTENDED_CAPS = { ...CODEX_GPT_56_DEFAULT_CAPS, contextWindow: 87200
 // the generic pattern rather than merging with it.
 const DEVIN_CLI_GPT_CAPS = { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 128000 };
 
+const FULL_EFFORT = ["low", "medium", "high", "xhigh", "max"];
+const SPARSE_EFFORT = ["low", "high", "max"];
+const QWEN_EFFORT = ["none", "low", "high", "xhigh"];
+const EFFORT_WITH_MINIMAL = ["minimal", ...FULL_EFFORT];
+const GPT_6_API_CAPS = { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000, thinkingCanDisable: false, thinkingLevels: FULL_EFFORT };
+const MUSE_EMBER_CAPS = { vision: true, audioInput: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "openai-responses", thinkingCanDisable: false, thinkingLevels: EFFORT_WITH_MINIMAL, contextWindow: 1048576, maxOutput: 524288 };
+const MINIMAX_M4_CAPS = { vision: true, videoInput: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 262144 };
+
 /**
  * Provider-specific capability overrides. Keyed by provider alias/id.
  */
 export const PROVIDER_CAPABILITIES = {
+  gemini: {
+    "gemini-4-carbon": { ...GEMINI_LONG_DECODE_CAPS, nonStreamingHopTokens: 32768 },
+    "gemini-4-neon": GEMINI_LONG_DECODE_CAPS,
+  },
+  antigravity: Object.fromEntries(AG_HELIUM_IDS.map((id) => [id, AG_HELIUM_CAPS])),
+  muse: {
+    "muse-ember-1.1": MUSE_EMBER_CAPS,
+    "muse-ember-1.0": MUSE_EMBER_CAPS,
+    "muse-wonder-1.0": { ...MUSE_EMBER_CAPS, maxOutput: 131072 },
+  },
+  "opencode-zen": {
+    "gpt-6.3-astra": { ...GPT_6_API_CAPS, audioInput: true, thinkingFormat: "openai-responses" },
+    "muse-ember-1.1": { ...MUSE_EMBER_CAPS, audioInput: false, maxOutput: 270000 },
+  },
   // Hive AI — OpenAI-compatible endpoints with 1M context, vision/multimodal, tools.
   // Keyed by the bare model id; the upstream "vendor/model" form resolves through
   // the baseModel fallback in getCapabilitiesForModel.
@@ -524,6 +545,11 @@ export const PROVIDER_CAPABILITIES = {
   // `thinking` object (400: unknown field "thinking") and wants reasoning_effort.
   // Overrides the global entry, whose z.ai shape is correct for z.ai itself.
   "opencode-go": {
+    "step-5": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: FULL_EFFORT, contextWindow: 1000000, maxOutput: 65536 },
+    "glm-5.4": { vision: true, pdf: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: SPARSE_EFFORT, contextWindow: 1000000, maxOutput: 131072 },
+    "minimax-m4": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: FULL_EFFORT, contextWindow: 1000000, maxOutput: 262144 },
+    "qwen4-max": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingLevels: QWEN_EFFORT, contextWindow: 1000000, maxOutput: 262144 },
+    "muse-ember-1.1": { ...MUSE_EMBER_CAPS, audioInput: false, maxOutput: 270000 },
     "glm-5.3-flash": {
       vision: true,
       videoInput: true,
@@ -541,6 +567,7 @@ export const PROVIDER_CAPABILITIES = {
   // is not supported for this model (live probe). Limits are stated because this override
   // short-circuits the catalog overlay; they match the synced catalog's github entry.
   "github": {
+    "gpt-6.3-astra": GPT_6_API_CAPS,
     "claude-haiku-5.5": { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000 },
   },
   // OpenCode Free (oc) — the free lane's MiMo route is OpenRouter-backed and takes
@@ -772,6 +799,7 @@ export const PROVIDER_CAPABILITIES = {
   // magpie's minimax plugin static catalog (live probes pending). M2.7 pair
   // always thinks and takes no effort knob in MiniMax Code itself.
   "minimax-code": {
+    "MiniMax-M4": { ...MINIMAX_M4_CAPS, contextWindow: 400000, maxOutput: 128000 },
     "MiniMax-M3.1-Flash-Preview": { vision: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 512000, maxOutput: 128000 },
     "MiniMax-M3":                 { vision: true, reasoning: true, thinkingFormat: "claude-adaptive", contextWindow: 512000, maxOutput: 128000 },
     "MiniMax-M2.7":               { reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 200000, maxOutput: 128000 },
@@ -779,9 +807,11 @@ export const PROVIDER_CAPABILITIES = {
   },
 };
 
-// Qoder CN serves the identical model catalog from the CN gateway, so it shares
-// the intl Qoder capability table verbatim (vision/reasoning/contextWindow).
-PROVIDER_CAPABILITIES["qoder-cn"] = PROVIDER_CAPABILITIES["qoder"];
+PROVIDER_CAPABILITIES.ag = PROVIDER_CAPABILITIES.antigravity;
+PROVIDER_CAPABILITIES.gh = PROVIDER_CAPABILITIES.github;
+PROVIDER_CAPABILITIES.ocz = PROVIDER_CAPABILITIES["opencode-zen"];
+PROVIDER_CAPABILITIES.mm = PROVIDER_CAPABILITIES["minimax-code"];
+PROVIDER_CAPABILITIES.mmg = PROVIDER_CAPABILITIES["minimax-code"];
 PROVIDER_CAPABILITIES.cx = PROVIDER_CAPABILITIES.codex;
 PROVIDER_CAPABILITIES.dv = PROVIDER_CAPABILITIES["devin-cli"];
 PROVIDER_CAPABILITIES.devin = PROVIDER_CAPABILITIES["devin-cli"];
@@ -959,6 +989,14 @@ export const PATTERN_CAPABILITIES = [
     pattern: "*gemini*image*",
     caps: { vision: true, imageOutput: true, contextWindow: 1048576 },
   },
+  {
+    pattern: "*nano-banana*",
+    caps: { vision: true, imageOutput: true, contextWindow: 1048576 },
+  },
+  {
+    pattern: "*gemini-helium*",
+    caps: GEMINI_LONG_DECODE_CAPS,
+  },
   // Gemini 4 Hydrogen: text/image/video/audio/PDF in, 1M unified window, 64K per request.
   // longDecode: a max_tokens above 64K runs CONTINUATION hops up to 1M (utils/geminiLongDecode.js).
   {
@@ -976,6 +1014,14 @@ export const PATTERN_CAPABILITIES = [
       maxOutput: 65536,
       longDecode: true,
     },
+  },
+  {
+    pattern: "*gemini-4-carbon*",
+    caps: { ...GEMINI_LONG_DECODE_CAPS, nonStreamingHopTokens: 32768 },
+  },
+  {
+    pattern: "*gemini-4-neon*",
+    caps: GEMINI_LONG_DECODE_CAPS,
   },
   // Gemini 4 (Argon): no "minimal" tier (400) and no thinkingBudget — LOW/MEDIUM/HIGH only, cannot disable.
   // This block is the one that matches first (see the duplicate compact block further
@@ -1125,22 +1171,6 @@ export const PATTERN_CAPABILITIES = [
     pattern: "*gpt-oss*",
     caps: { reasoning: true, thinkingFormat: "openai", contextWindow: 128000 },
   },
-  { pattern: "*gemini*image*",  caps: { vision: true, imageOutput: true, contextWindow: 1048576 } },
-  // Gemini 4 Hydrogen: text/image/video/audio/PDF in, 1M unified window, 64K per request
-  // (models/gemini-4-hydrogen: inputTokenLimit 1048576, outputTokenLimit 65536). Levels in thinkingLevels.js.
-  // longDecode: a max_tokens above 64K runs CONTINUATION hops up to 1M (utils/geminiLongDecode.js).
-  { pattern: "*gemini-4-hydrogen*", caps: { vision: true, pdf: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536, longDecode: true } },
-  // Gemini 4 (Carbon/Argon): no "minimal" tier (400) and no thinkingBudget — LOW/MEDIUM/HIGH only, cannot disable.
-  { pattern: "*gemini-4*",      caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 } },
-  { pattern: "*gemini-3.8*",    caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 } },
-  { pattern: "*gemini-3.7*",    caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 } },
-  { pattern: "*gemini-3*pro*",  caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65535 } },
-  { pattern: "*gemini-3*",      caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 } },
-  { pattern: "*gemini-2.5*",    caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-budget", thinkingRange: { min: 0, max: 24576 }, contextWindow: 1048576, maxOutput: 65536 } },
-  { pattern: "*gemini-2*",      caps: { vision: true, audioInput: true, videoInput: true, search: true, contextWindow: 1048576, maxOutput: 65536 } },
-  { pattern: "*gemini*",        caps: { vision: true, search: true, contextWindow: 1048576 } },
-  { pattern: "*gemma*",         caps: { vision: true, contextWindow: 128000 } },
-  { pattern: "*nanobanana*",    caps: { vision: true, imageOutput: true } },
   // ── OpenAI GPT-6.x (vision + thinking + web search) ──────────────
   // Image variants ("-image" suffix) are image models, not chat models — first
   // match wins, so they must precede the generic family entry below.
@@ -1152,8 +1182,6 @@ export const PATTERN_CAPABILITIES = [
   // Kiro's 272k, so every other provider's gpt-6 models inherited one gateway's
   // limit and were published at 3.9x under their real window.
   { pattern: "*gpt-6*",         caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000 } },
-  { pattern: "*gpt-5*image*",   caps: { imageOutput: true } },
-  { pattern: "*gpt-5*codex*",   caps: { reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 400000, maxOutput: 128000 } },
   // gpt-5.4 is where the 1.05M window starts, but the mini and nano tiers stayed
   // at 400k — first match wins, so those two have to be listed ahead of it.
   { pattern: "*gpt-5.4-mini*",  caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 400000, maxOutput: 128000 } },
@@ -1162,12 +1190,6 @@ export const PATTERN_CAPABILITIES = [
   { pattern: "*gpt-5.5*",       caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000 } },
   { pattern: "*gpt-5.6*",       caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000 } },
   { pattern: "*gpt-5*",         caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 400000, maxOutput: 128000 } },
-  { pattern: "*gpt-4o*",        caps: { vision: true, search: true, contextWindow: 128000, maxOutput: 16384 } },
-  { pattern: "*gpt-4.1*",       caps: { vision: true, contextWindow: 1000000, maxOutput: 32768 } },
-  { pattern: "*gpt-4-turbo*",   caps: { vision: true, contextWindow: 128000 } },
-  { pattern: "*gpt-4*",         caps: { contextWindow: 128000 } },
-  { pattern: "*gpt-3.5*",       caps: { contextWindow: 16385, maxOutput: 4096 } },
-  { pattern: "*gpt-oss*",       caps: { reasoning: true, thinkingFormat: "openai", contextWindow: 128000 } },
 
   // ── OpenAI o-series (reasoning, vision) ──────────────────────────
   {
@@ -1811,5 +1833,5 @@ export function getCapabilitiesForModel(provider, model, catalogProvider = provi
 
 // Gemini 4 (Hydrogen/Carbon/Argon) merged user turns must keep functionResponse as the last part.
 export function isGemini4Model(model) {
-  return /(?:^|\/)gemini-4(?:$|[-.])/i.test(String(model || ""));
+  return /(?:^|\/)gemini-(?:4|helium)(?:$|[-.(])/i.test(String(model || ""));
 }

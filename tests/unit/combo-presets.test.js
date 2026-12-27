@@ -50,9 +50,9 @@ describe("combo presets", () => {
     const items = buildClaudePresetItems();
     const byName = Object.fromEntries(items.map((i) => [i.name, i]));
 
-    expect(byName["claude-opus-4-8"]).toEqual({
-      name: "claude-opus-4-8",
-      models: ["cc/claude-opus-4-8"],
+    expect(byName["claude-opus-5-6"]).toEqual({
+      name: "claude-opus-5-6",
+      models: ["cc/claude-opus-5-6"],
     });
     expect(byName.opusplan).toEqual({
       name: "opusplan",

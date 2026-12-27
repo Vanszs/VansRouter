@@ -28,8 +28,9 @@ describe("CodeBuddy international registry parity", () => {
     expect(cnIds).toContain("glm-5.3");
     expect(cnIds).toContain("hy4-preview");
     expect(cnIds).toContain("kimi-k3-1");
-    // INTL still publishes the older catalogue.
-    expect(intlIds).toContain("glm-5.0");
+    // INTL still publishes the older catalogue (minus retired glm-5.0 / glm-4.7).
+    expect(intlIds).not.toContain("glm-5.0");
+    expect(intlIds).not.toContain("glm-4.7");
     expect(intlIds).toContain("hy3-preview");
     expect(intlIds).not.toContain("glm-5.3");
     // The DeepSeek entries are common to both.

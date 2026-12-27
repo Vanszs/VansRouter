@@ -40,8 +40,11 @@ const CODEX_GPT_5_6_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh
 const CLAUDE_NO_XHIGH = ["none", "low", "medium", "high", "max"];
 
 const AG_CLAUDE_5_5_LEVELS = ["low", "medium", "high", "max"];
+const AG_HELIUM_LEVELS = ["low", "medium", "high", "xhigh"];
 // Model-name pattern overrides (glob, first match wins) — more precise than format default.
 const PATTERN_THINKING = [
+  { provider: "antigravity", pattern: "*gemini-helium*", levels: AG_HELIUM_LEVELS },
+  { pattern: "*gemini-helium*", levels: [...L.gemini, "xhigh"] },
   // Gemini 4 Neon & Hydrogen support xhigh in addition to low/medium/high (no minimal/none).
   { pattern: "*gemini-4-neon*", levels: ["low", "medium", "high", "xhigh"] },
   { pattern: "*gemini-4-hydrogen*", levels: ["low", "medium", "high", "xhigh"] },
@@ -129,7 +132,9 @@ export function getThinkingLevels(provider, model) {
   const hit = PATTERN_THINKING.find((entry) =>
     (!entry.provider || entry.provider === normalizedProvider) && matchPattern(entry.pattern, model)
   );
-  let levels = modelLevels || hit?.levels
+  let levels = modelLevels
+    || caps.thinkingLevels
+    || hit?.levels
     || (isOpenAICompatibleNode(normalizedProvider) && OPENAI_MAX_EFFORT_MODEL.test(baseId) ? CODEX_GPT_5_6_LEVELS : null)
     || FORMAT_LEVELS[caps.thinkingFormat] || L.base;
   if (caps.thinkingCanDisable === false) levels = levels.filter((l) => l !== "none");

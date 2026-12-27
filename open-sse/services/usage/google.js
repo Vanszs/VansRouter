@@ -186,6 +186,13 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
         'gemini-4-neon-high',
         'gemini-4-neon-medium',
         'gemini-4-neon-low',
+        'gemini-4-carbon-high',
+        'gemini-4-carbon-medium',
+        'gemini-4-carbon-low',
+        'gemini-helium-xhigh',
+        'gemini-helium-high',
+        'gemini-helium-medium',
+        'gemini-helium-low',
         'gemini-3.8-flash-high',
         'gemini-3.8-flash-medium',
         'gemini-3.8-flash-low',
@@ -214,7 +221,7 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
         'gemini-3-flash',
         // Image generation models
         'gemini-3.1-flash-image',
-        'gemini-3-pro-image',
+        'gemini-nano-banana-3',
       ];
 
       for (const [modelKey, info] of Object.entries(data.models)) {

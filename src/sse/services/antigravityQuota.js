@@ -58,7 +58,7 @@ export function getAntigravityModelFamily(model) {
   if (clean.startsWith("claude-") || clean.startsWith("gpt-") || clean === "claude") {
     return "claude_gpt";
   }
-  if ((clean.startsWith("gemini-") && !clean.includes("image")) || clean === "gemini") {
+  if ((clean.startsWith("gemini-") && !clean.includes("image") && !clean.includes("nano-banana")) || clean === "gemini") {
     return "gemini";
   }
   return null;
@@ -87,6 +87,9 @@ export function getAntigravityModelQuota(quotas, model) {
   // 2. Direct tier aliases if base model was passed (omit gemini-4-argon)
   if (cleanModel === "gemini-4-carbon" && quotas["gemini-4-carbon-high"]) {
     candidates.push(quotas["gemini-4-carbon-high"]);
+  }
+  if (cleanModel === "gemini-helium" && quotas["gemini-helium-high"]) {
+    candidates.push(quotas["gemini-helium-high"]);
   }
   if (cleanModel === "gemini-4-neon" && quotas["gemini-4-neon-high"]) {
     candidates.push(quotas["gemini-4-neon-high"]);
