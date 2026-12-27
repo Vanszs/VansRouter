@@ -131,3 +131,31 @@ describe("Gemini 4 Hydrogen Antigravity quota resolution", () => {
     });
   });
 });
+
+describe("Gemini 4 & Nano Banana 3 contract regressions", () => {
+  it("omits thinkingBudget on Gemini 4 no-intent requests", () => {
+    for (const model of ["gemini-4-carbon", "gemini-helium"]) {
+      const body = {
+        model,
+        request: {
+          contents: [{ role: "user", parts: [{ text: "hello" }] }],
+          generationConfig: {},
+        },
+      };
+      applyThinking("antigravity", model, body, "antigravity");
+      expect(body.request.generationConfig.thinkingConfig).toEqual({
+        includeThoughts: true,
+      });
+    }
+  });
+
+  it("treats gemini-nano-banana-3 as image output outside gemini chat quota", () => {
+    expect(getCapabilitiesForModel("antigravity", "gemini-nano-banana-3").imageOutput).toBe(true);
+    expect(getAntigravityModelFamily("gemini-nano-banana-3")).toBeNull();
+  });
+
+  it("applies gemini-4-carbon pricing on gemini and pdf capabilities on Antigravity", () => {
+    expect(getPricingForModel("gemini", "gemini-4-carbon").input).toBe(4);
+    expect(getCapabilitiesForModel("antigravity", "gemini-4-carbon-high").pdf).toBe(true);
+  });
+});

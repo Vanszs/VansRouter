@@ -49,6 +49,13 @@ export default {
   // supportedFormats follow the endpoint table in https://opencode.ai/docs/go/
   models: [
     { id: "deepseek-flash", name: "DeepSeek Flash", supportedFormats: ["openai"] },
+    { id: "step-5", name: "Step 5", supportedFormats: ["openai"] },
+    { id: "glm-5.4", name: "GLM 5.4", supportedFormats: ["openai"] },
+    { id: "minimax-m4", name: "MiniMax M4", supportedFormats: ["openai", "claude"] },
+    { id: "qwen4-max", name: "Qwen4 Max", targetFormat: "claude", supportedFormats: ["claude"] },
+    { id: "deepseek-v4.1-flash-fast", name: "DeepSeek V4.1 Flash Fast", supportedFormats: ["openai"] },
+    { id: "glm-5.3-fast", name: "GLM 5.3 Fast", supportedFormats: ["openai"] },
+    { id: "kimi-k3.1-pro-fast", name: "Kimi K3.1 Pro Fast", supportedFormats: ["openai"] },
     { id: "glm-5.3-flash", name: "GLM 5.3 Flash (Vision)", supportedFormats: ["openai"] },
     { id: "glm-5.3", name: "GLM 5.3", supportedFormats: ["openai"] },
     { id: "glm-5.2", name: "GLM 5.2", supportedFormats: ["openai"] },
@@ -92,8 +99,13 @@ export default {
     { id: "grok-4.5", name: "Grok 4.5", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
     { id: "gpt-5.6-luna", name: "GPT 5.6 Luna", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
     { id: "gpt-6-luna", name: "GPT 6 Luna", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
+    { id: "muse-ember-1.1", name: "Muse Ember 1.1", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
     { id: "muse-spark-1.2-contributor", name: "Muse Spark 1.2 Contributor", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
     { id: "muse-spark-1.3-contributor", name: "Muse Spark 1.3 Contributor", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
+    // Served by /inference/go/anthropic/v1/messages only: /chat/completions answers
+    // "ModelProtocolUnsupported". Declaring targetFormat lets clients on the OpenAI
+    // wire translate to Claude and land on the matched transport (chatCore guard).
+    { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", targetFormat: "claude", supportedFormats: ["claude"] },
     { id: "jev-1.14", name: "Jev 1.14", kind: "systemone" },
   ],
   serviceKinds: ["llm", "systemone"],

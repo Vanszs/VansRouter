@@ -17,6 +17,10 @@ const ZEN_BASE = "https://opencode.ai/zen/v1";
 
 // Chat-only models (no /messages, no /responses support on opencode-zen)
 const CHAT_ONLY = [
+  "amazon-ergo-1.0",
+  "deepseek-v4.1-flash-fast",
+  "glm-5.3-fast",
+  "kimi-k3.1-pro-fast",
   "deepseek-v4-pro",
   "deepseek-v4-flash",
   "deepseek-v4-flash-vision-exp",
@@ -33,6 +37,12 @@ const CHAT_ONLY = [
   "kimi-k2.6",
   "kimi-k2.5",
   "big-pickle",
+  "deepseek-v4-flash-free",
+  "mimo-v2.6-flash-free",
+  "mimo-v2.5-free",
+  "ling-3.0-flash-fin-free",
+  "nemotron-3-ultra-free",
+  "nemotron-3.5-lightning-free",
 ];
 // Models that also expose the Anthropic /messages endpoint
 // Gemini models on the chat completions transport
@@ -65,6 +75,9 @@ const CLAUDE_CAPABLE = [
 // Models served by the OpenAI /responses endpoint
 const RESPONSES_CAPABLE = [
   "gpt-6-astra",
+  "gpt-6.3-astra",
+  "muse-ember-1.1",
+  "grok-4.7",
   "gpt-5.6-sol",
   "gpt-5.6-terra",
   "gpt-5.6-luna",
@@ -90,6 +103,8 @@ const RESPONSES_CAPABLE = [
   "grok-4.5",
   "muse-spark-1.3",
   "muse-spark-1.2",
+  "muse-spark-1.3-contributor-free",
+  "muse-spark-1.2-contributor-free",
 ];
 
 // Mirror of chatCore's per-model transport guard: use the sourceFormat-matched
@@ -108,14 +123,25 @@ describe("OpenCode Zen model catalog", () => {
     expect(ids).toContain("kimi-k3");
     expect(ids).toContain("deepseek-v4-pro");
     expect(ids).toContain("jev-1.13");
+    expect(ids).toContain("jev-1.13-free");
     expect(ids).toHaveLength(
-      CHAT_ONLY.length + GEMINI.length + CLAUDE_CAPABLE.length + RESPONSES_CAPABLE.length + 1,
+      CHAT_ONLY.length + GEMINI.length + CLAUDE_CAPABLE.length + RESPONSES_CAPABLE.length + 2,
     );
   });
 
-  it("keeps the paid catalog free of -free ids (passthroughModels serves them)", () => {
+  it("includes the keyed-lane -free tier ids from upstream v0.6.5", () => {
     const ids = (PROVIDER_MODELS["ocz"] || []).map((m) => m.id);
-    expect(ids.filter((id) => id.endsWith("-free"))).toEqual([]);
+    expect(ids.filter((id) => id.endsWith("-free"))).toEqual([
+      "deepseek-v4-flash-free",
+      "mimo-v2.6-flash-free",
+      "mimo-v2.5-free",
+      "ling-3.0-flash-fin-free",
+      "nemotron-3-ultra-free",
+      "nemotron-3.5-lightning-free",
+      "muse-spark-1.3-contributor-free",
+      "muse-spark-1.2-contributor-free",
+      "jev-1.13-free",
+    ]);
   });
 });
 

@@ -191,6 +191,7 @@ const IMAGE_MODEL_PATTERNS = [
   /image/i,
   /imagen/i,
   /image-generation/i,
+  /nano-?banana/i,
 ];
 
 // Detect if a model is an image generation model

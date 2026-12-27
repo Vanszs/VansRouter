@@ -15,8 +15,5 @@ export { refreshGitHubToken } from "./github.js";
 export { refreshCopilotToken } from "./copilot.js";
 export { refreshCodebuddyToken } from "./codebuddy-cn.js";
 export { refreshCodebuddyIntlToken } from "./codebuddy-intl.js";
-export { refreshTraeToken } from "./trae.js";
-export { refreshZedToken } from "./zed.js";
-export { refreshWindsurfToken } from "./windsurf.js";
 export { refreshMiniMaxCodeToken } from "./minimax-code.js";
 export { refreshNousToken } from "./nous.js";

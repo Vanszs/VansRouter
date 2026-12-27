@@ -32,7 +32,7 @@ export default {
     if (!executor) throw new Error("Antigravity executor not found");
 
     // Ensure we use an image model for image generation
-    const isImageModel = (m) => /image|imagen|image-generation/i.test(m || "");
+    const isImageModel = (m) => /image|imagen|image-generation|nano-?banana/i.test(m || "");
     let targetModel = isImageModel(model) ? model : "gemini-3.1-flash-image";
 
     // If body.size is provided, resolve aspect ratio and append to model
