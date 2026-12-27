@@ -13,16 +13,26 @@ vi.mock("@/sse/handlers/chat.js", () => ({
   handleChat: mocks.handleChat,
 }));
 
-vi.mock("@/sse/services/auth.js", () => ({
-  authorizeModalityRequest: vi.fn().mockResolvedValue({ apiKeyInfo: null }),
-  checkKeyLimits: vi.fn().mockResolvedValue(null),
-  getProviderCredentials: mocks.getProviderCredentials,
-  isKindAllowed: vi.fn().mockReturnValue(true),
-  isProviderAllowed: vi.fn().mockResolvedValue(true),
-  isValidApiKey: mocks.isValidApiKey,
-  markAccountUnavailable: mocks.markAccountUnavailable,
-  clearAccountError: mocks.clearAccountError,
-}));
+vi.mock("@/sse/services/auth.js", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    authorizeModalityRequest: vi.fn(async (request, opts = {}) => {
+      if (opts.validateKey && request) {
+        const key = actual.extractApiKey(request);
+        const apiKeyInfo = key ? await opts.validateKey(key) : null;
+        return { apiKey: key, apiKeyInfo, trustedInternal: false };
+      }
+      return { apiKeyInfo: null };
+    }),
+    checkKeyLimits: vi.fn().mockResolvedValue(null),
+    getProviderCredentials: mocks.getProviderCredentials,
+    isKindAllowed: vi.fn().mockReturnValue(true),
+    isProviderAllowed: vi.fn().mockResolvedValue(true),
+    isValidApiKey: mocks.isValidApiKey,
+    markAccountUnavailable: mocks.markAccountUnavailable,
+    clearAccountError: mocks.clearAccountError,
+  };
+});
 
 vi.mock("@/sse/services/allowedModels.js", () => ({
   isModelAllowed: vi.fn().mockResolvedValue(true),

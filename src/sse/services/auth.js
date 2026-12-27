@@ -641,7 +641,8 @@ export function extractApiKey(request) {
   // Check Authorization header first
   const authHeader = request.headers.get("Authorization");
   if (authHeader?.startsWith("Bearer ")) {
-    return authHeader.slice(7);
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
   }
 
   // Check Anthropic x-api-key header

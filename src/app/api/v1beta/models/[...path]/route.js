@@ -1,16 +1,14 @@
 import { handleChat } from "@/sse/handlers/chat.js";
 import { readBoundedJson } from "@/sse/utils/boundedBody.js";
 import {
-  checkKeyLimits,
+  authorizeModalityRequest,
   clearAccountError,
   getProviderCredentials,
-  isKindAllowed,
   isProviderAllowed,
   isValidApiKey,
   markAccountUnavailable,
 } from "@/sse/services/auth.js";
 import { isModelAllowed } from "@/sse/services/allowedModels.js";
-import { getSettings } from "@/lib/localDb";
 import { PROVIDER_MODELS } from "@/shared/constants/models";
 import { GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS } from "open-sse/config/runtimeConfig.js";
 import { initTranslators } from "open-sse/translator/index.js";
@@ -129,20 +127,6 @@ export async function POST(request, { params }) {
   }
 }
 
-function extractGeminiClientApiKey(request) {
-  const authHeader = request.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
-
-  const apiKeyHeader = request.headers.get("x-api-key");
-  if (apiKeyHeader) return apiKeyHeader;
-
-  const googleApiKey = request.headers.get("x-goog-api-key");
-  if (googleApiKey) return googleApiKey;
-
-  const url = new URL(request.url);
-  return url.searchParams.get("key");
-}
-
 function normalizeGeminiNativeModel(model) {
   return String(model || "")
     .replace(/^models\//, "")
@@ -187,32 +171,18 @@ function buildGeminiNativeUrl(requestUrl, model, action) {
 }
 
 async function validateGeminiNativeClientKey(request, modelId) {
-  const settings = await getSettings();
   const corsHeaders = { "Access-Control-Allow-Origin": "*" };
-  const apiKey = extractGeminiClientApiKey(request);
-  if (!apiKey) {
-    if (!settings.requireApiKey) return null;
-    return Response.json({ error: { message: "Missing API key" } }, { status: 401, headers: corsHeaders });
-  }
+  const auth = await authorizeModalityRequest(request, {
+    kind: "tts",
+    allowInternal: true,
+    corsHeaders,
+    validateKey: isValidApiKey,
+  });
+  if (auth.error) return auth.error;
 
-  const apiKeyInfo = await isValidApiKey(apiKey);
-  if (!apiKeyInfo) {
-    if (!settings.requireApiKey) return null;
-    return Response.json({ error: { message: "Invalid API key" } }, { status: 401, headers: corsHeaders });
-  }
+  const { apiKeyInfo } = auth;
+  if (!apiKeyInfo) return null;
 
-  const limitDenied = await checkKeyLimits(apiKeyInfo);
-  if (limitDenied) {
-    return new Response(limitDenied.body, {
-      status: limitDenied.status,
-      statusText: limitDenied.statusText,
-      headers: corsHeadersFrom(limitDenied),
-    });
-  }
-
-  if (!isKindAllowed(apiKeyInfo, "tts")) {
-    return Response.json({ error: { message: "tts requests are not allowed for this API key" } }, { status: 403, headers: corsHeaders });
-  }
   if (!(await isProviderAllowed(apiKeyInfo, "gemini"))) {
     return Response.json({ error: { message: "Provider gemini is not allowed for this API key" } }, { status: 403, headers: corsHeaders });
   }
