@@ -132,7 +132,10 @@ function isPublicLlmApi(pathname) {
 
 function extractApiKey(request) {
   const authHeader = request.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
+  if (authHeader?.startsWith("Bearer ")) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
+  }
   const apiKeyHeader = request.headers.get("x-api-key");
   if (apiKeyHeader) return apiKeyHeader;
   const googleApiKeyHeader = request.headers.get("x-goog-api-key");

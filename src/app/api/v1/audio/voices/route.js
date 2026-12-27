@@ -1,6 +1,6 @@
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { listTtsVoices } from "@/lib/ttsVoices.js";
-import { authorizeModalityRequest } from "@/sse/services/auth.js";
+import { authorizeModalityRequest, isProviderAllowed } from "@/sse/services/auth.js";
 import { GET as elevenlabsVoices } from "@/app/api/media-providers/tts/elevenlabs/voices/route.js";
 import { GET as deepgramVoices } from "@/app/api/media-providers/tts/deepgram/voices/route.js";
 import { GET as inworldVoices } from "@/app/api/media-providers/tts/inworld/voices/route.js";
@@ -35,6 +35,13 @@ export async function GET(request) {
       return Response.json(
         { error: { message: `provider must be one of: ${SUPPORTED_PROVIDERS.join(", ")}`, type: "invalid_request_error" } },
         { status: 400, headers: CORS_HEADERS },
+      );
+    }
+
+    if (auth.apiKeyInfo && !(await isProviderAllowed(auth.apiKeyInfo, provider))) {
+      return Response.json(
+        { error: { message: `Provider "${provider}" is not allowed for this API key`, type: "permission_error" } },
+        { status: 403, headers: CORS_HEADERS },
       );
     }
 

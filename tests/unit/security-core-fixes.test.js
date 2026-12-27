@@ -571,6 +571,85 @@ describe("requireApiKey=false still honors a presented API key", () => {
     expect(paused.error).toBeUndefined();
     expect(paused.apiKeyInfo).toBeNull();
   });
+
+  it("does not let empty Bearer shadow x-goog-api-key", async () => {
+    const { key, auth } = await setupScopedKey();
+    const denied = await auth.authorizeModalityRequest(
+      new Request("http://localhost/v1/search", {
+        headers: {
+          Authorization: "Bearer ",
+          "x-goog-api-key": key.key,
+        },
+      }),
+      { kind: "webSearch" },
+    );
+    expect(denied.error?.status).toBe(403);
+  });
+
+  it("denies /v1/audio/voices when kind tts is allowed but provider is disallowed", async () => {
+    const db = await import("../../src/lib/db/index.js");
+    await db.updateSettings({ requireApiKey: false });
+    const key = await db.createApiKey("tts-only-deepgram", "m1");
+    await db.updateApiKey(key.id, {
+      allowedProviders: ["deepgram"],
+      allowedKinds: ["tts"],
+    });
+    const voices = await import("../../src/app/api/v1/audio/voices/route.js");
+    const res = await voices.GET(
+      new Request("http://localhost/v1/audio/voices?provider=elevenlabs", {
+        headers: { Authorization: `Bearer ${key.key}` },
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  });
+
+  it("filters disallowed kinds out of GET /v1beta/models", async () => {
+    const db = await import("../../src/lib/db/index.js");
+    await db.updateSettings({ requireApiKey: false });
+    const key = await db.createApiKey("gemini-llm-only", "m1");
+    await db.updateApiKey(key.id, {
+      allowedProviders: ["gemini"],
+      allowedKinds: ["llm"],
+    });
+    const v1betaModels = await import("../../src/app/api/v1beta/models/route.js");
+    const res = await v1betaModels.GET(
+      new Request("http://localhost/v1beta/models", {
+        headers: { "x-goog-api-key": key.key },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const names = ((await res.json()).models || []).map((m) => m.name);
+    expect(names.length).toBeGreaterThan(0);
+    expect(names).not.toContain("models/gemini-2.5-flash-preview-tts");
+    expect(names).not.toContain("models/gemini/gemini-2.5-flash-preview-tts");
+  });
+
+  it("honors trusted internal CLI token on Gemini native TTS even with a restricted key", async () => {
+    const { key } = await setupScopedKey();
+    const { getConsistentMachineId } = await import("../../src/shared/utils/machineId.js");
+    const { __resetInternalTrustCacheForTests } = await import("../../src/sse/services/internalTrust.js");
+    __resetInternalTrustCacheForTests();
+    const token = await getConsistentMachineId("9r-cli-auth");
+    const geminiNative = await import("../../src/app/api/v1beta/models/[...path]/route.js");
+    const res = await geminiNative.POST(
+      new Request("http://localhost/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": key.key,
+          "x-9r-cli-token": token,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: "hello" }] }],
+          generationConfig: { responseModalities: ["AUDIO"] },
+        }),
+      }),
+      { params: Promise.resolve({ path: ["gemini-2.5-flash-preview-tts:generateContent"] }) },
+    );
+    expect(res.status).not.toBe(401);
+    expect(res.status).not.toBe(403);
+  });
 });
 
 // ── P1 DB: disabledModels export/import, explicit limit:null, customPromptConfig presets

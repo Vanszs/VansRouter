@@ -1,24 +1,11 @@
 import { PROVIDER_MODELS } from "@/shared/constants/models";
-import { authorizeModalityRequest, isProviderAllowed } from "@/sse/services/auth.js";
+import { authorizeModalityRequest, isKindAllowed, isProviderAllowed } from "@/sse/services/auth.js";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Access-Control-Allow-Headers": "*"
 };
-
-function extractGeminiKey(request) {
-  if (!request?.headers) return undefined;
-  const authHeader = request.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
-  const googleApiKey = request.headers.get("x-goog-api-key");
-  if (googleApiKey) return googleApiKey;
-  try {
-    return new URL(request.url).searchParams.get("key") || undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * Handle CORS preflight
@@ -37,7 +24,6 @@ export async function GET(request) {
     if (request) {
       const auth = await authorizeModalityRequest(request, {
         allowInternal: true,
-        apiKey: extractGeminiKey(request),
         corsHeaders: { "Access-Control-Allow-Origin": "*" },
       });
       if (auth.error) return auth.error;
@@ -63,6 +49,7 @@ export async function GET(request) {
     for (const [provider, providerModels] of Object.entries(PROVIDER_MODELS)) {
       if (apiKeyInfo && !(await isProviderAllowed(apiKeyInfo, provider))) continue;
       for (const model of providerModels) {
+        if (apiKeyInfo && !isKindAllowed(apiKeyInfo, model.kind || model.type || "llm")) continue;
         addModel({
           name: `models/${provider}/${model.id}`,
           displayName: model.name || model.id,
