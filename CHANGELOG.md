@@ -1,3 +1,54 @@
+# v0.93.2 (2026-12-27)
+
+Updates Antigravity and 11 subscription/OAuth provider model catalogs, aligns capabilities/pricing/thinking-level metadata, fixes Gemini 4 no-intent `thinkingBudget` injection and `gemini-nano-banana-3` image/capability/quota wiring, and removes dead token-refresh/icon/registry code.
+
+## Providers & Models
+
+- **Antigravity** (`open-sse/providers/registry/antigravity.js`, `open-sse/services/usage/google.js`, `src/sse/services/antigravityQuota.js`):
+  - Added `gemini-4-carbon{,-high,-medium,-low}`, `gemini-helium{,-xhigh,-high,-medium,-low}`, and image generation model `gemini-nano-banana-3`.
+  - Removed 13 retired IDs (`gemini-3.7-flash-*`, `gemini-3.6-flash-*`, `gemini-3.1-pro-{high,low}`, `gemini-pro-agent`, `claude-sonnet-4-6`, `claude-opus-4-6-thinking`, `gpt-oss-120b-medium`, `gemini-3-pro-image`). Retained `gemini-3.8-flash-*` → `gemini-3.8-flash-tiered(*)`.
+- **Claude** (`open-sse/providers/registry/claude.js`, `src/shared/constants/cliTools.js`): added `claude-opus-5-6` (placed as `models[0]` default validation model at the `$5/$25` Opus tier instead of `$8/$40` Fable) and `claude-sonnet-5-6`; removed retired 4.x entries (`claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-opus-4-5-20251101`, `claude-sonnet-4-5-20250929`) while keeping `claude-haiku-4-5-20251001`; updated CLI tool references to `cc/claude-opus-5-6` and `cc/claude-sonnet-5-6`.
+- **OpenCode Go** (`open-sse/providers/registry/opencode-go.js`): added `step-5`, `glm-5.4`, `minimax-m4`, `qwen4-max` (`claude`), `deepseek-v4.1-flash-fast`, `glm-5.3-fast`, `kimi-k3.1-pro-fast`, `muse-ember-1.1` (`openai-responses`), and `claude-haiku-5-5` (`claude`).
+- **OpenCode Zen** (`open-sse/providers/registry/opencode-zen.js`): added `gpt-6.3-astra`, `muse-ember-1.1`, `grok-4.7`, `amazon-ergo-1.0`, `deepseek-v4.1-flash-fast`, `glm-5.3-fast`, `kimi-k3.1-pro-fast`, 8 curated `-free` chat/responses IDs (`deepseek-v4-flash-free`, `mimo-v2.6-flash-free`, `mimo-v2.5-free`, `ling-3.0-flash-fin-free`, `nemotron-3-ultra-free`, `nemotron-3.5-lightning-free`, `muse-spark-1.3-contributor-free`, `muse-spark-1.2-contributor-free`), and `jev-1.13-free` (`systemone`). Updated the registry comment to match the curated `-free` entries.
+- **GitHub Copilot** (`open-sse/providers/registry/github.js`): added `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `mai-code-2`, `mai-code-2-flash`, `kimi-k3.1-pro`, and `grok-4.7`.
+- **Other subscription registries**:
+  - `gemini-cli.js`: removed `gemini-3.7-flash-preview`.
+  - `qoder.js`: added `smodel` and `cmodel`; removed `qmodel_preview` and `gm51model`.
+  - `minimax-code.js` & `minimax-code-global.js`: added `MiniMax-M4` and `MiniMax-M3.1-Flash`.
+  - `glm.js`: added `glm-5-turbo`.
+  - `muse.js`: added `muse-ember-1.1`, `muse-ember-1.0`, and `muse-wonder-1.0`.
+  - `codebuddy-intl.js`: removed `glm-5.0` and `glm-4.7`.
+
+## Reliability & Compatibility
+
+- **`gemini-nano-banana-3` end-to-end wiring** (`open-sse/executors/antigravity.js`, `open-sse/handlers/imageProviders/antigravity.js`, `open-sse/handlers/chatCore.js`, `open-sse/providers/capabilities.js`, `open-sse/providers/visionPatterns.js`, `src/sse/services/antigravityQuota.js`, `open-sse/services/usage/google.js`):
+  - Added `/nano-?banana/i` matching in `IMAGE_MODEL_PATTERNS`, `imageProviders/antigravity.js`, and `chatCore.js` (also treating `modelType === "image"` as non-streaming image generation) so requests are no longer silently rewritten to `gemini-3.1-flash-image` or sent via SSE.
+  - Added `*nano-banana*` image-output capability pattern before `*gemini*`, added `"nano-banana"` to `NOT_VISION`, excluded `nano-banana` from the `"gemini"` chat quota family bucket, and added `'gemini-nano-banana-3'` to `importantModels`.
+- **Gemini 4 no-intent `thinkingBudget` fix** (`open-sse/translator/concerns/thinkingUnified.js`): stopped injecting `thinkingBudget: -1` for `gemini-level` models matched by `isGemini4Model(cleanModel)` when the client omits thinking intent (emits `{ includeThoughts: true }` only). Non-Gemini-4 `gemini-level` models retain `{ thinkingBudget: -1, includeThoughts: true }` for backward compatibility.
+- **Capabilities, pricing & thinking levels** (`open-sse/providers/capabilities.js`, `open-sse/providers/pricing.js`, `open-sse/providers/thinkingLevels.js`):
+  - Added `*gemini-4-carbon*` and `*gemini-4-neon*` capability patterns so Antigravity/other providers inherit `pdf: true`, `longDecode: true` (and `nonStreamingHopTokens: 32768` on Carbon).
+  - Kept `4/20` and `3/15` pricing scoped to `PROVIDER_PRICING.gemini` to preserve the existing `commandcode-new-models.test.js` contract (`2/10` on `commandcode`/`antigravity`).
+  - Aligned `PROVIDER_CAPABILITIES["opencode-go"]["muse-ember-1.1"]` with `opencode-zen` (`MUSE_EMBER_CAPS`, `openai-responses`, `thinkingCanDisable: false`, `maxOutput: 270000`).
+  - Added `AG_HELIUM_CAPS`, `CLAUDE_5_6_CAPS`, `AG_HELIUM_LEVELS`, and `caps.thinkingLevels` precedence in `thinkingLevels.js`.
+
+## Cleanup
+
+- Removed unused token-refresh provider stubs and exports: `open-sse/services/tokenRefresh/providers/{trae,windsurf,zed}.js`, corresponding exports in `open-sse/services/tokenRefresh/providers/index.js` and `open-sse/services/tokenRefresh.js`, and dead `TRAE_CONFIG` / `WINDSURF_CONFIG` / `PROVIDERS.{TRAE,WINDSURF}` constants in `src/lib/oauth/constants/oauth.js`.
+- Removed unused asset `public/providers/kimi-coding.webp`.
+- Removed dead/unreferenced fields and commented imports: `messagesUrl` (`open-sse/providers/registry/github.js`), `cacheTTLMs` (`open-sse/providers/registry/glm.js`), and commented-out `trae.js`/`windsurf.js` imports (`open-sse/providers/registry/index.js`).
+- Removed duplicate patterns/orphaned entries in `capabilities.js` and `pricing.js`.
+
+## Tests & Verification
+
+- Updated catalog/integration tests (`antigravity-gemini-37-catalog`, `codebuddy-intl-capabilities`, `combo-presets`, `gemini-37-integration`, `opencode-go-models`, `opencode-zen-models`, `provider-catalog-invariants`) and added regression tests in `tests/unit/gemini-4-hydrogen.test.js` covering Gemini 4 no-intent `thinkingConfig`, `gemini-nano-banana-3` capability/quota classification, and `gemini-4-carbon` pricing/PDF capability.
+- `git -c core.whitespace=cr-at-eol diff --check`: clean (CRLFs only on untouched pre-existing `start.sh`).
+- `npm run lint:undef`: `no-undef lint: clean`.
+- `npm run lint`: `0 errors, 260 warnings` (exit `0`).
+- `npm run test:server`: **3 passed | 0 failed** (3 tests).
+- `DATA_DIR=$(mktemp -d) npm test`: **601 passed | 19 skipped (620 files)** / **6270 passed | 123 skipped | 1 todo (6394 tests)** (`81.52s`, exit `0`).
+- `SKIP_PREBUILD_LINT=1 npm run build`: pass (`✅ build complete`, exit `0`).
+- Not live-verified in this release run: the 19 skipped real-provider/e2e/benchmark test files requiring external credentials or services, and live upstream inference probes for newly added `muse-ember-1.1` / `step-5` / `mai-code-2` / `smodel` / `cmodel` models (dynamic or external-auth catalogs).
+
 # v0.93.1 (2026-12-24)
 
 Fixes HTTP/1.1 connection starvation that made `/dashboard/endpoint` appear stuck on loading skeletons after visiting `/dashboard/quota`, adds non-SSE gzip response compression in `custom-server.js`, cuts `/api/providers` payload for ACL resolution via `?summary=1`, cleans up dashboard UI/accessibility anomalies, and makes GitHub Release creation idempotent in the release workflow.
