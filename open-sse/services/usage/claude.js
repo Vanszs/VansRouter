@@ -147,6 +147,21 @@ async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
       oauthCooldown.set(accessToken, Date.now() + OAUTH_429_COOLDOWN_MS);
     }
 
+    // Detect org-level OAuth restriction before falling back to legacy admin endpoint
+    if (oauthResponse.status === 401 || oauthResponse.status === 403) {
+      const errBody = await oauthResponse.json().catch(() => null);
+      const errType = errBody?.error?.type;
+      const errCode = errBody?.error?.details?.error_code;
+      const errMessage = String(errBody?.error?.message || "");
+      if (
+        errType === "oauth_not_allowed_for_organization" ||
+        errCode === "oauth_not_allowed_for_organization" ||
+        /oauth_not_allowed_for_organization|not allowed for this organization/i.test(errMessage)
+      ) {
+        return { message: "Claude connected. Usage API is disabled for this organization (OAuth not allowed)." };
+      }
+    }
+
     // Fallback: legacy settings + org usage endpoint
     console.warn(`[Claude Usage] OAuth endpoint returned ${oauthResponse.status}, falling back to legacy`);
     return await getClaudeUsageLegacy(accessToken, proxyOptions);

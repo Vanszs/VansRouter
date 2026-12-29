@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -843,5 +843,156 @@ describe("P0 #3 & P1 invariants", () => {
     expect(oauthRoute).toContain("codeVerifier: _cv, nonce: _n, meta: _meta, ...safeSession");
     const serverSrc = read("src/lib/oauth/utils/server.js");
     expect(serverSrc).toContain('if (session.status !== "pending")');
+  });
+
+  it("v0.93.4: gemini-cli buildHeaders reads model arg without transformRequest, auth/check deleted, /backgrounds excluded+cached", async () => {
+    const { GeminiCLIExecutor } = await import("../../open-sse/executors/gemini-cli.js");
+    const headers = new GeminiCLIExecutor().buildHeaders(
+      { accessToken: "tok" },
+      true,
+      null,
+      "gemini-3-flash-preview",
+    );
+    expect(headers["User-Agent"]).toMatch(/^GeminiCLI\/[^/]+\/gemini-3-flash-preview /);
+
+    expect(existsSync(path.resolve("src/app/api/auth/check/route.js"))).toBe(false);
+
+    const proxySrc = read("src/proxy.js");
+    expect(proxySrc).toContain("backgrounds/");
+    const nextConfigSrc = read("next.config.mjs");
+    expect(nextConfigSrc).toContain('source: "/backgrounds/:path*"');
+    expect(nextConfigSrc).toContain("max-age=86400, stale-while-revalidate=604800");
+  });
+
+  it("v0.93.4: claude usage handles org oauth denial across type, details.error_code, message, and falls back on non-JSON 403", async () => {
+    const cases = [
+      {
+        name: "403 error.type",
+        status: 403,
+        body: JSON.stringify({ error: { type: "oauth_not_allowed_for_organization" } }),
+      },
+      {
+        name: "401 error.details.error_code",
+        status: 401,
+        body: JSON.stringify({
+          error: {
+            type: "permission_error",
+            details: { error_code: "oauth_not_allowed_for_organization" },
+          },
+        }),
+      },
+      {
+        name: "403 human message",
+        status: 403,
+        body: JSON.stringify({
+          error: {
+            type: "permission_error",
+            message: "OAuth authentication is currently not allowed for this organization",
+          },
+        }),
+      },
+    ];
+
+    for (const c of cases) {
+      const proxyFetchSpy = vi.fn().mockResolvedValue(
+        new Response(c.body, {
+          status: c.status,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      vi.resetModules();
+      vi.doMock("../../open-sse/utils/proxyFetch.js", () => ({
+        proxyAwareFetch: proxyFetchSpy,
+      }));
+      try {
+        const { getClaudeUsage } = await import("../../open-sse/services/usage/claude.js");
+        const res = await getClaudeUsage(`sk-ant-oat-${c.name}`, null, { force: true });
+        expect(res.message, c.name).toMatch(/OAuth not allowed/i);
+        expect(proxyFetchSpy, c.name).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.doUnmock("../../open-sse/utils/proxyFetch.js");
+        vi.resetModules();
+      }
+    }
+
+    const fallbackFetchSpy = vi.fn()
+      .mockResolvedValueOnce(new Response("Forbidden", { status: 403, headers: { "Content-Type": "text/plain" } }))
+      .mockResolvedValue(new Response(JSON.stringify({}), { status: 401, headers: { "Content-Type": "application/json" } }));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.resetModules();
+    vi.doMock("../../open-sse/utils/proxyFetch.js", () => ({
+      proxyAwareFetch: fallbackFetchSpy,
+    }));
+    try {
+      const { getClaudeUsage } = await import("../../open-sse/services/usage/claude.js");
+      await getClaudeUsage("sk-ant-oat-nonjson", null, { force: true });
+      expect(fallbackFetchSpy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      warnSpy.mockRestore();
+      vi.doUnmock("../../open-sse/utils/proxyFetch.js");
+      vi.resetModules();
+    }
+  });
+
+  it("v0.93.4: settings PATCH first-time password branch enforces getInitialPassword()", async () => {
+    const prevInitialPassword = process.env.INITIAL_PASSWORD;
+    process.env.INITIAL_PASSWORD = "custom-init-pw-123";
+    const updateSettingsSpy = vi.fn(async (data) => data);
+    vi.resetModules();
+    vi.doMock("@/lib/localDb", () => ({
+      getSettings: vi.fn(async () => ({})),
+      updateSettings: updateSettingsSpy,
+    }));
+    vi.doMock("next/headers", () => ({
+      cookies: async () => ({ get: () => undefined }),
+    }));
+    vi.doMock("@/lib/auth/dashboardSession", () => ({
+      verifyDashboardAuthToken: async () => true,
+      verifyPasswordChangeToken: async () => false,
+    }));
+    vi.doMock("bcryptjs", () => ({
+      default: {
+        compare: async () => false,
+        hash: async (plain) => `hashed:${plain}`,
+        genSalt: async () => "salt",
+      },
+    }));
+    try {
+      const { PATCH } = await import("../../src/app/api/settings/route.js");
+      const reqWrong = new Request("http://localhost/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: "123456",
+          newPassword: "strong-new-password-456",
+        }),
+      });
+      const resWrong = await PATCH(reqWrong);
+      expect(resWrong.status).toBe(401);
+      expect(updateSettingsSpy).not.toHaveBeenCalled();
+
+      const reqOk = new Request("http://localhost/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: "custom-init-pw-123",
+          newPassword: "strong-new-password-456",
+        }),
+      });
+      const resOk = await PATCH(reqOk);
+      expect(resOk.status).toBe(200);
+      expect(updateSettingsSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prevInitialPassword === undefined) {
+        delete process.env.INITIAL_PASSWORD;
+      } else {
+        process.env.INITIAL_PASSWORD = prevInitialPassword;
+      }
+      vi.doUnmock("@/lib/localDb");
+      vi.doUnmock("next/headers");
+      vi.doUnmock("@/lib/auth/dashboardSession");
+      vi.doUnmock("bcryptjs");
+      vi.resetModules();
+    }
   });
 });
