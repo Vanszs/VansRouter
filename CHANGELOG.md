@@ -1,3 +1,33 @@
+# v0.93.4 (2026-12-29)
+
+Hardens first-time password changes against a hardcoded legacy value, removes a dead unauthenticated-check route, fixes `GeminiCLIExecutor.buildHeaders()` model propagation and Claude org-level OAuth usage errors, and replaces the dashboard background grid with a unique component-scoped VansRouter SVG wallpaper with bounded caching.
+
+## Security & Auth
+
+- **Initial password validation** (`src/app/api/settings/route.js`): replaced the hardcoded `"123456"` comparison during first-time password setup with `getInitialPassword()`. When `INITIAL_PASSWORD` is unset or empty, `getInitialPassword()` still defaults to `"123456"`; in production with a weak configured value it returns `null` (rejecting supplied `currentPassword` values with `401`); when a custom `INITIAL_PASSWORD` is configured, `"123456"` is rejected (`401`) and the configured value is accepted, matching `auth/login` and the password-change grant branch.
+- **Dead route removal** (`src/app/api/auth/check/route.js`): deleted unused endpoint (zero callers across the repo; broken when `JWT_SECRET` was unset).
+
+## Providers & Reliability
+
+- **Gemini CLI `User-Agent` model propagation** (`open-sse/executors/gemini-cli.js`): updated `buildHeaders(credentials, stream = true, _url, model)` to read the 4th `model` argument passed by `BaseExecutor` instead of mutable `this._currentModel`, removing the instance field assignment from `transformRequest()`.
+- **Claude org OAuth usage guard** (`open-sse/services/usage/claude.js`): returns a clear message on `401`/`403` responses matching `error.type`, `error.details.error_code`, or `error.message` (`oauth_not_allowed_for_organization` / `not allowed for this organization`) before falling back to the legacy admin usage endpoint.
+
+## Frontend & UI
+
+- **Unique VansRouter dashboard wallpaper** (`public/backgrounds/vans-pattern-light.svg`, `public/backgrounds/vans-pattern-dark.svg`, `src/shared/components/layouts/DashboardLayout.module.css`, `src/shared/components/layouts/DashboardLayout.js`): replaced the `landing-grid` background div with component-scoped `.stage` tiling a `400×400` SVG motif (`13,306 B` light/dark variants) plus ambient radial glows and a `prefers-contrast: more` / `prefers-reduced-transparency: reduce` fallback. Zero edits to `src/app/globals.css`.
+- **Static asset proxy & cache headers** (`src/proxy.js`, `next.config.mjs`): excluded `backgrounds/` from `proxy.js` matcher so dashboard wallpaper SVGs bypass `dashboardGuard`, and added bounded `Cache-Control: public, max-age=86400, stale-while-revalidate=604800` headers for `/backgrounds/:path*` matching `/providers/:path*`.
+
+## Tests & Verification
+
+- Expanded regression tests in `tests/unit/security-core-fixes.test.js` covering: `GeminiCLIExecutor.buildHeaders()` exact `GeminiCLI/<ver>/<model>` `User-Agent` without `transformRequest()`; `src/app/api/auth/check/route.js` deletion; `src/proxy.js` `backgrounds/` exclusion and `next.config.mjs` `/backgrounds/:path*` cache header; `getClaudeUsage()` stopping on `403 error.type`, `401 error.details.error_code`, and `403` human message while falling back on non-JSON `403`; and `settings` `PATCH` first-time password branch rejecting `"123456"` (`401`) and accepting custom `INITIAL_PASSWORD` (`200`).
+- `git -c core.whitespace=cr-at-eol diff --check`: clean (CRLF warning only on untouched pre-existing `start.sh`).
+- `npm run lint:undef`: `no-undef lint: clean` (exit `0`).
+- `npm run lint`: `0 errors, 260 warnings` (exit `0`).
+- `npm run test:server`: **3 passed | 0 failed** (3 tests, `93.16ms`, exit `0`).
+- `DATA_DIR=$(mktemp -d) npm test`: **601 passed | 19 skipped (620 files)** / **6291 passed | 123 skipped | 1 todo (6415 tests)** (`135.50s`, exit `0`).
+- `SKIP_PREBUILD_LINT=1 npm run build`: pass (`✅ build complete`, exit `0`); verified `.next/standalone/public/backgrounds/vans-pattern-light.svg` and `vans-pattern-dark.svg` (`13,306 B` each).
+- Not live-verified in this environment: Claude org-OAuth usage guard was verified with mocked payloads only (no restricted org account available), alongside the 19 skipped real-provider/e2e/benchmark test files requiring external credentials or services.
+
 # v0.93.3 (2026-12-27)
 
 Enforces limits and ACLs for presented API keys even when `requireApiKey` is `false` (via PR #220), consolidates API key extraction and Gemini native auth onto `authorizeModalityRequest`, prevents empty `Authorization: Bearer ` headers from shadowing fallback key headers, and closes pre-existing ACL gaps on `/v1/audio/voices` and `/v1beta/models`.
