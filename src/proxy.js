@@ -5,5 +5,5 @@ export default async function proxy(request) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon\\.|providers/|icons/|i18n/|manifest\\.webmanifest|sw\\.js).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon\\.|providers/|icons/|i18n/|backgrounds/|manifest\\.webmanifest|sw\\.js).*)"],
 };

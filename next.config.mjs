@@ -130,6 +130,13 @@ const nextConfig = {
         ],
       },
       {
+        // Dashboard SVG wallpaper URLs are stable names, not content hashes.
+        source: "/backgrounds/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+        ],
+      },
+      {
         // Authenticated HTML must never enter a shared/CDN cache.
         source: "/dashboard/:path*",
         headers: [

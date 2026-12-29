@@ -132,9 +132,10 @@ export async function PATCH(request) {
         }
       } else {
         // First time setting password, no current password is needed. Any
-        // supplied legacy value must still be accepted for local development.
-        if (body.currentPassword && body.currentPassword !== "123456") {
-           return NextResponse.json({ error: "Invalid current password" }, { status: 401 });
+        // supplied initial password must match the configured initial password.
+        const initialPassword = getInitialPassword();
+        if (body.currentPassword && (!initialPassword || body.currentPassword !== initialPassword)) {
+          return NextResponse.json({ error: "Invalid current password" }, { status: 401 });
         }
       }
 

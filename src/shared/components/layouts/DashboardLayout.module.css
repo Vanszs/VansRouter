@@ -1,0 +1,28 @@
+.stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -10;
+  background-image:
+    radial-gradient(62% 52% at 96% 4%, rgba(229, 106, 74, 0.065), transparent 60%),
+    radial-gradient(54% 46% at 8% 96%, rgba(56, 189, 248, 0.05), transparent 62%),
+    url("/backgrounds/vans-pattern-light.svg");
+  background-repeat: no-repeat, no-repeat, repeat;
+  background-size: auto, auto, 400px 400px;
+}
+
+:global(.dark) .stage {
+  background-image:
+    radial-gradient(68% 54% at 12% 0%, rgba(229, 106, 74, 0.11), transparent 58%),
+    radial-gradient(58% 48% at 92% 100%, rgba(45, 212, 191, 0.06), transparent 62%),
+    url("/backgrounds/vans-pattern-dark.svg");
+  background-repeat: no-repeat, no-repeat, repeat;
+  background-size: auto, auto, 400px 400px;
+}
+
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .stage,
+  :global(.dark) .stage {
+    background-image: none;
+  }
+}
