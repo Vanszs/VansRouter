@@ -20,6 +20,7 @@ import { getCodeBuddyCnUsage, getCodeBuddyIntlUsage } from "./usage/codebuddy-cn
 import { getGrokCliUsage } from "./usage/grok-cli.js";
 import { getKimiUsage } from "./usage/kimi.js";
 import { getDeepseekUsage } from "./usage/deepseek.js";
+import { getOpenRouterUsage } from "./usage/openrouter.js";
 import { getOpenCodeGoUsage } from "./usage/opencode-go.js";
 import { getOpenCodeZenUsage } from "./usage/opencode-zen.js";
 import { getZedUsage } from "./usage/zed.js";
@@ -79,6 +80,7 @@ const USAGE_HANDLERS = {
   "grok-cli": (c) => getGrokCliUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   kimi: (c) => getKimiUsage(c.accessToken, c.apiKey, c.proxyOptions, c.providerSpecificData),
   deepseek: (c) => getDeepseekUsage(c.apiKey, c.proxyOptions),
+  openrouter: (c) => getOpenRouterUsage(c.apiKey || c.accessToken, c.proxyOptions),
   // OAuth (Console) connections carry the bearer on accessToken; API keys still win.
   "opencode-go": (c) => getOpenCodeGoUsage(c.apiKey || c.accessToken, c.proxyOptions),
   "opencode-zen": (c) => getOpenCodeZenUsage(c.apiKey || c.accessToken, c.proxyOptions),

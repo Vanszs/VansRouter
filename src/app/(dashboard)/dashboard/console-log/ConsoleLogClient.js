@@ -12,6 +12,10 @@ const LOG_LEVEL_COLORS = {
   DEBUG: "text-purple-400",
 };
 
+const CONTEXT_COLOR = "text-[#7FB4CA]";
+const TIME_COLOR = "text-[#9CA3AF]";
+const LINE_RE = /^(\[\d{1,2}:\d{2}:\d{2}\]\s*)?(?:([^\w[\]]*)(\[[A-Za-z][^\]\n]*\]))?([\s\S]*)$/;
+
 function detectLogLevel(line) {
   if (!line || typeof line !== "string") return "INFO";
   const upper = line.toUpperCase();
@@ -30,9 +34,25 @@ function detectLogLevel(line) {
   return "INFO";
 }
 
-function renderFormattedLine(line, key) {
-  const level = detectLogLevel(line);
+function normalizeLogEntry(entry) {
+  if (!entry) return null;
+  if (typeof entry === "string") {
+    return { line: entry, level: detectLogLevel(entry) };
+  }
+  if (typeof entry === "object" && typeof entry.line === "string") {
+    const level = typeof entry.level === "string" ? entry.level.toUpperCase() : detectLogLevel(entry.line);
+    return { line: entry.line, level };
+  }
+  const text = String(entry);
+  return { line: text, level: detectLogLevel(text) };
+}
+
+function renderFormattedLine(entry, key) {
+  const normalized = normalizeLogEntry(entry);
+  if (!normalized) return null;
+  const { line, level } = normalized;
   const colorClass = LOG_LEVEL_COLORS[level] || "text-gray-300";
+  const [, time, symbol, context, message] = line.match(LINE_RE) || [, "", "", "", line];
 
   let bgClass = "";
   if (level === "ERROR") {
@@ -43,7 +63,10 @@ function renderFormattedLine(line, key) {
 
   return (
     <div key={key} className={`font-mono text-xs leading-relaxed break-all ${bgClass} ${colorClass}`}>
-      {line}
+      {time && <span className={TIME_COLOR}>{time}</span>}
+      {symbol}
+      {context && <span className={CONTEXT_COLOR}>{context}</span>}
+      {message}
     </div>
   );
 }
@@ -139,19 +162,21 @@ export default function ConsoleLogClient() {
       sourceList = dockerLogs;
     }
 
-    return sourceList.filter((line) => {
-      if (!line) return false;
-      const level = detectLogLevel(line);
+    return sourceList
+      .map(normalizeLogEntry)
+      .filter((entry) => {
+        if (!entry) return false;
+        const { line, level } = entry;
 
-      if (levelFilter === "ERROR" && level !== "ERROR") return false;
-      if (levelFilter === "WARN" && level !== "WARN") return false;
-      if (levelFilter === "INFO" && level !== "INFO" && level !== "LOG") return false;
+        if (levelFilter === "ERROR" && level !== "ERROR") return false;
+        if (levelFilter === "WARN" && level !== "WARN") return false;
+        if (levelFilter === "INFO" && level !== "INFO" && level !== "LOG") return false;
 
-      if (searchQuery.trim()) {
-        return line.toLowerCase().includes(searchQuery.toLowerCase());
-      }
-      return true;
-    });
+        if (searchQuery.trim()) {
+          return line.toLowerCase().includes(searchQuery.toLowerCase());
+        }
+        return true;
+      });
   }, [activeTab, levelFilter, searchQuery, appLogs, pm2Logs, dockerLogs]);
 
   // Compute error count across active tab logs
@@ -159,7 +184,7 @@ export default function ConsoleLogClient() {
     const sourceList = activeTab === "all" ? [...appLogs, ...pm2Logs, ...dockerLogs] :
                        activeTab === "app" ? appLogs :
                        activeTab === "pm2" ? pm2Logs : dockerLogs;
-    return sourceList.filter((line) => detectLogLevel(line) === "ERROR").length;
+    return sourceList.map(normalizeLogEntry).filter((entry) => entry?.level === "ERROR").length;
   }, [activeTab, appLogs, pm2Logs, dockerLogs]);
 
   // Auto-scroll to bottom on new logs
@@ -169,7 +194,7 @@ export default function ConsoleLogClient() {
   }, [combinedLogs, autoScroll]);
 
   const handleCopyLogs = () => {
-    const text = combinedLogs.join("\n");
+    const text = combinedLogs.map((entry) => entry.line).join("\n");
     navigator.clipboard.writeText(text);
   };
 

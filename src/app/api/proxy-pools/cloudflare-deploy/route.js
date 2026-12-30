@@ -7,6 +7,23 @@ import { requireDashboardAuth } from "@/lib/auth/routeAuth.js";
 // Relay worker source code deployed to Cloudflare
 const RELAY_WORKER_CODE = `
 ${RELAY_TARGET_GUARD_SOURCE}
+const DROP_HEADERS = new Set([
+  "host",
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "content-length",
+  "x-relay-target",
+  "x-relay-path",
+  "x-real-ip",
+]);
+
 export default {
   async fetch(request, env, ctx) {
     const target = request.headers.get("x-relay-target");
@@ -28,19 +45,22 @@ export default {
     } catch (error) {
       return new Response(JSON.stringify({ error: error.message }), { status: 400, headers: { "content-type": "application/json" } });
     }
+    const headers = new Headers();
+    for (const [key, value] of request.headers) {
+      const name = key.toLowerCase();
+      if (DROP_HEADERS.has(name) || name.startsWith("cf-") || name.startsWith("x-forwarded-")) continue;
+      headers.set(key, value);
+    }
+
     const newRequestInit = {
       method: request.method,
-      headers: new Headers(request.headers),
+      headers,
     };
 
     if (request.method !== "GET" && request.method !== "HEAD") {
       newRequestInit.body = request.body;
       newRequestInit.duplex = "half";
     }
-
-    newRequestInit.headers.delete("x-relay-target");
-    newRequestInit.headers.delete("x-relay-path");
-    newRequestInit.headers.delete("host");
 
     try {
       const response = await fetch(targetUrl, newRequestInit);
