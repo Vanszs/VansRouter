@@ -75,6 +75,7 @@ export function getProviderConnectionStats(connections, providerId, authTypes) {
     const status = getEffectiveStatus(c);
     return status !== "error" && status !== "expired" && status !== "unavailable";
   }).length;
+  const hasActiveConnection = connected > 0;
 
   const errorConns = providerConnections.filter((c) => {
     const status = getEffectiveStatus(c);
@@ -94,5 +95,5 @@ export function getProviderConnectionStats(connections, providerId, authTypes) {
     ? getRelativeTime(latestError.lastErrorAt)
     : null;
 
-  return { connected, error, errorCode, errorTime, allDisabled, total };
+  return { connected, hasActiveConnection, error, errorCode, errorTime, allDisabled, total };
 }

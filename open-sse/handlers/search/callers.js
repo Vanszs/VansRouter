@@ -88,6 +88,27 @@ async function buildSerperRequest(config, params) {
   };
 }
 
+async function buildJinaRequest(config, params) {
+  // The no-content header skips page bodies; without it Jina fetches every result.
+  const { includes } = parseDomainFilter(params.domainFilter);
+  const qp = new URLSearchParams({ num: String(params.maxResults) });
+  for (const d of includes) qp.append("site", d);
+  if (params.searchType === "news") qp.set("type", "news");
+  if (params.country) qp.set("gl", params.country.toLowerCase());
+  if (params.language) qp.set("hl", params.language);
+  return {
+    url: `${await resolveBaseUrl(config, params)}/${encodeURIComponent(params.query)}?${qp}`,
+    init: {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "X-Respond-With": "no-content",
+        ...(params.token ? { Authorization: `Bearer ${params.token}` } : {}),
+      },
+    },
+  };
+}
+
 async function buildBraveRequest(config, params) {
   const endpoint = params.searchType === "news" ? "/news/search" : "/web/search";
   const qp = new URLSearchParams({ q: params.query, count: String(params.maxResults) });
@@ -425,6 +446,7 @@ async function buildGlmSearchRequest(config, params) {
 const BUILDERS = {
   "serper": buildSerperRequest,
   "brave-search": buildBraveRequest,
+  "jina-reader": buildJinaRequest,
   "desearch": buildDesearchRequest,
   "perplexity": buildPerplexityRequest,
   "exa": buildExaRequest,

@@ -25,7 +25,7 @@ import { getProviderConnectionStats, expandAuthTypes } from "@/shared/utils/prov
 import { useNotificationStore } from "@/store/notificationStore";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
 import { useHeaderFilterStore } from "@/store/headerFilterStore";
-import { STATUS_FILTER_OPTIONS, matchesStatusFilter } from "./utils";
+import { STATUS_FILTER_OPTIONS, matchesStatusFilter, sortProviderCards } from "./utils";
 import ModelAvailabilityBadge from "./components/ModelAvailabilityBadge";
 import AddCompatibleModal from "./components/AddCompatibleModal";
 import { useCircuitBreakers } from "@/shared/hooks/useCircuitBreakers";
@@ -97,15 +97,13 @@ export default function ProvidersPage() {
     matchesStatusFilter(statusFilter, stats, isNoAuth);
 
   const sortByPriority = (entries) =>
-    [...entries].sort(([ka, a], [kb, b]) => {
-      const pa = a.priority ?? 999;
-      const pb = b.priority ?? 999;
-      if (pa !== pb) return pa - pb;
-      const ca = getProviderConnectionStats(connections, ka, getProviderAuthTypes(a)).connected > 0 ? 1 : 0;
-      const cb = getProviderConnectionStats(connections, kb, getProviderAuthTypes(b)).connected > 0 ? 1 : 0;
-      if (ca !== cb) return cb - ca;
-      return (a.name || "").localeCompare(b.name || "");
-    });
+    sortProviderCards(
+      entries.map(([key, info]) => ({
+        key,
+        info,
+        stats: getProviderConnectionStats(connections, key, getProviderAuthTypes(info)),
+      })),
+    ).map(({ key, info }) => [key, info]);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -212,72 +210,76 @@ export default function ProvidersPage() {
   }, [matchSearch, statusFilter, connections]);
 
   const freeEntries = useMemo(() => {
-    return Object.entries(FREE_PROVIDERS)
-      .filter(
-        ([key, info]) =>
-          !info.hidden &&
-          matchSearch(info.name) &&
-          matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
-      )
-      .sort(([, a], [, b]) => (b.noAuth ? 1 : 0) - (a.noAuth ? 1 : 0));
+    return sortProviderCards(
+      Object.entries(FREE_PROVIDERS)
+        .filter(
+          ([key, info]) =>
+            !info.hidden &&
+            matchSearch(info.name) &&
+            matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
+        )
+        .map(([key, info]) => ({
+          key,
+          info,
+          stats: getProviderConnectionStats(connections, key, getProviderAuthTypes(info)),
+        })),
+    ).map(({ key, info }) => [key, info]);
   }, [matchSearch, statusFilter, connections]);
 
   // Free Tier cards may be OAuth-only (e.g. Kimchi) or dual-auth. Use the
   // registry auth modes instead of assuming every card is API-key-only.
   const freeTierEntries = useMemo(() => {
-    return Object.entries(FREE_TIER_PROVIDERS)
-      .filter(
-        ([key, info]) =>
-          !info.hidden &&
-          matchSearch(info.name) &&
-          (info.serviceKinds ?? ["llm"]).includes("llm") &&
-          matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
-      )
-      .sort(([ka, a], [kb, b]) => {
-        const pa = a.priority ?? 999;
-        const pb = b.priority ?? 999;
-        if (pa !== pb) return pa - pb;
-        const noAuthDiff = (b.noAuth ? 1 : 0) - (a.noAuth ? 1 : 0);
-        if (noAuthDiff !== 0) return noAuthDiff;
-        const ca = getProviderConnectionStats(connections, ka, getProviderAuthTypes(a)).connected > 0 ? 0 : 1;
-        const cb = getProviderConnectionStats(connections, kb, getProviderAuthTypes(b)).connected > 0 ? 0 : 1;
-        if (ca !== cb) return ca - cb;
-        return (a.name || "").localeCompare(b.name || "");
-      });
+    return sortProviderCards(
+      Object.entries(FREE_TIER_PROVIDERS)
+        .filter(
+          ([key, info]) =>
+            !info.hidden &&
+            matchSearch(info.name) &&
+            (info.serviceKinds ?? ["llm"]).includes("llm") &&
+            matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
+        )
+        .map(([key, info]) => ({
+          key,
+          info,
+          stats: getProviderConnectionStats(connections, key, getProviderAuthTypes(info)),
+        })),
+    ).map(({ key, info }) => [key, info]);
   }, [matchSearch, statusFilter, connections]);
 
-  // API Key: connected providers first, then alphabetical by name
+  // API Key: connected/ready providers first, then priority, then alphabetical
   const apikeyEntries = useMemo(() => {
-    return Object.entries(APIKEY_PROVIDERS)
-      .filter(
-        ([key, info]) =>
-          !info.hidden &&
-          (info.serviceKinds ?? ["llm"]).includes("llm") &&
-          matchSearch(info.name) &&
-          matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
-      )
-      .sort(([ka, a], [kb, b]) => {
-        const ca = getProviderConnectionStats(connections, ka, getProviderAuthTypes(a)).total > 0 ? 0 : 1;
-        const cb = getProviderConnectionStats(connections, kb, getProviderAuthTypes(b)).total > 0 ? 0 : 1;
-        if (ca !== cb) return ca - cb;
-        return (a.name || "").localeCompare(b.name || "");
-      });
+    return sortProviderCards(
+      Object.entries(APIKEY_PROVIDERS)
+        .filter(
+          ([key, info]) =>
+            !info.hidden &&
+            (info.serviceKinds ?? ["llm"]).includes("llm") &&
+            matchSearch(info.name) &&
+            matchStatus(getProviderConnectionStats(connections, key, getProviderAuthTypes(info)), info.noAuth),
+        )
+        .map(([key, info]) => ({
+          key,
+          info,
+          stats: getProviderConnectionStats(connections, key, getProviderAuthTypes(info)),
+        })),
+    ).map(({ key, info }) => [key, info]);
   }, [matchSearch, statusFilter, connections]);
 
   const webCookieEntries = useMemo(() => {
-    return Object.entries(WEB_COOKIE_PROVIDERS)
-      .filter(
-        ([key, info]) =>
-          !info.hidden &&
-          matchSearch(info.name) &&
-          matchStatus(getProviderConnectionStats(connections, key, "cookie"), info.noAuth),
-      )
-      .sort(([ka, a], [kb, b]) => {
-        const ca = getProviderConnectionStats(connections, ka, "cookie").total > 0 ? 0 : 1;
-        const cb = getProviderConnectionStats(connections, kb, "cookie").total > 0 ? 0 : 1;
-        if (ca !== cb) return ca - cb;
-        return (a.name || "").localeCompare(b.name || "");
-      });
+    return sortProviderCards(
+      Object.entries(WEB_COOKIE_PROVIDERS)
+        .filter(
+          ([key, info]) =>
+            !info.hidden &&
+            matchSearch(info.name) &&
+            matchStatus(getProviderConnectionStats(connections, key, "cookie"), info.noAuth),
+        )
+        .map(([key, info]) => ({
+          key,
+          info,
+          stats: getProviderConnectionStats(connections, key, "cookie"),
+        })),
+    ).map(({ key, info }) => [key, info]);
   }, [matchSearch, statusFilter, connections]);
   const isApikeySearching = !!searchQuery.trim();
   const visibleApikeyEntries =
