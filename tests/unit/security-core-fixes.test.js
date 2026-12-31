@@ -1001,4 +1001,23 @@ describe("P0 #3 & P1 invariants", () => {
       vi.resetModules();
     }
   });
+
+  it("v0.94.0 P1 fixes: tokenRefresh force, models route SSRF/proxy, cline strictProxy, live model.kind", () => {
+    const tokenRefreshSrc = read("src/sse/services/tokenRefresh.js");
+    expect(tokenRefreshSrc).toContain("(force && creds.refreshToken) || _shouldRefreshCredentials(provider, creds)");
+
+    const modelsRouteSrc = read("src/app/api/providers/[id]/models/route.js");
+    expect(modelsRouteSrc).toContain("guardedFetch(url, init)");
+    expect(modelsRouteSrc).toContain("proxyAwareFetch(url, init, proxy)");
+    expect(modelsRouteSrc).toContain('redirect: "error"');
+    expect(modelsRouteSrc).not.toContain("timedFetch(");
+
+    const discoverySrc = read("src/lib/modelCatalog/discovery.js");
+    const directResolversLine = discoverySrc.split("\n").find((l) => l.includes("DIRECT_RESOLVERS ="));
+    expect(directResolversLine).toBeTruthy();
+    expect(directResolversLine).not.toContain('"cline"');
+
+    const allowedModelsSrc = read("src/sse/services/allowedModels.js");
+    expect(allowedModelsSrc).toContain("staticModelKindById.get(modelId) || customKind || liveModelKind || inferKindFromUnknownModelId(modelId)");
+  });
 });

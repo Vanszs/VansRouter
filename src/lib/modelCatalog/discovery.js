@@ -144,7 +144,7 @@ const getStaticProviderModels = (providerId) =>
   }));
 
 const REQUEST_TIMEOUT_MS = 15_000;
-const DIRECT_RESOLVERS = new Set(["github", "kiro", "cline", "clinepass", "cursor", "zed"]);
+const DIRECT_RESOLVERS = new Set(["github", "kiro", "clinepass", "cursor", "zed"]);
 
 async function catalogProxy(connection) {
   const proxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});

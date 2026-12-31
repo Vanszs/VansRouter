@@ -745,8 +745,10 @@ async function buildConnectedProviderIds(providerId, conn, kindFilter, customMod
   const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
   for (const modelId of mergedModelIds) {
     if (providerInfo?.modelsFetcher?.type === "opencode-free" && !OPENCODE_FREE_MODEL_IDS.has(modelId) && staticModelKindById.get(modelId) !== "systemone") continue;
+    const liveModel = liveById.get(modelId);
+    const liveModelKind = (liveModel?.kind || liveModel?.type) ? modelKind(liveModel) : null;
     const customKind = customModelKindById.get(modelId);
-    const kind = staticModelKindById.get(modelId) || customKind || inferKindFromUnknownModelId(modelId);
+    const kind = staticModelKindById.get(modelId) || customKind || liveModelKind || inferKindFromUnknownModelId(modelId);
     const allowAsLlm = kind === "imageToText" && kindFilter.has(LLM_KIND);
     if (!kindFilter.has(kind) && !allowAsLlm) continue;
     if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
@@ -757,7 +759,6 @@ async function buildConnectedProviderIds(providerId, conn, kindFilter, customMod
       owned_by: outputAlias,
     };
 
-    const liveModel = liveById.get(modelId);
     const liveCaps = Array.isArray(liveModel?.capabilities) ? null : liveModel?.capabilities;
     const baseCaps = liveCaps
       || capabilitiesFromServiceKind(customKind || liveKind)

@@ -74,4 +74,25 @@ describe("Usage stats API key attribution", () => {
     expect(stats.byModel["gpt-image-1 (openai)"].requests).toBe(2);
     expect(stats.recentRequests.filter((r) => r.model === "gpt-image-1")).toHaveLength(2);
   });
+
+  it("masks API key buckets in daily-summary stats (7d/30d/all) and never leaks raw keys", async () => {
+    const rawKey = "sk-secret-daily-9876543210";
+    await db.saveRequestUsage({
+      provider: "openai",
+      model: "gpt-4",
+      connectionId: "c1",
+      apiKey: rawKey,
+      tokens: { prompt_tokens: 15, completion_tokens: 5 },
+      endpoint: "/v1/chat",
+      status: "ok",
+    });
+
+    const stats = await db.getUsageStats("7d");
+    const keys = Object.keys(stats.byApiKey);
+    expect(keys.length).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(stats.byApiKey)).not.toContain(rawKey);
+    const matching = Object.values(stats.byApiKey).find((entry) => entry.promptTokens === 15);
+    expect(matching).toBeDefined();
+    expect(matching.apiKeyMasked).not.toBe(rawKey);
+  });
 });
