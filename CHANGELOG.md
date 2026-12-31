@@ -1,3 +1,55 @@
+# v0.94.0 (2026-12-31)
+
+Syncs upstream `decolua/9router` `v0.6.3..v0.6.5` changes across five waves (22 commits adopted/hybridized), adds encrypted SQLite-backed thinking replay (`SCHEMA_VERSION` `9 -> 10`), upgrades Antigravity OAuth to PKCE `S256` with account binding and eligibility checks, introduces unified provider catalog sync/caching with CodeBuddy live metadata, updates provider catalogs/pricing/capabilities and security dependencies (`next@16.5.3`, `node-forge@^1.4.5`, `undici@^7.30.5`, `semver` overrides), and resolves five P1 security and correctness findings discovered during pre-release audit.
+
+## Security & Auth
+
+- **Encrypted `thinkingCache` & log redaction** (`src/lib/db/repos/thinkingRepo.js`, `open-sse/utils/requestLogger.js`, `src/lib/db/repos/requestDetailsRepo.js`, `open-sse/utils/streamHelpers.js`): encrypts persisted thinking replay blobs with AES-256-GCM and AAD `${key}:${expiresAt}` using an installation-local `0o600` key file outside SQLite; redacts private reasoning/signature fields and `__thought__` IDs in JSON logs, SSE chunk logs, error logs, and `truncateField` previews; removes raw SSE snippet echoing from parse-failure warnings.
+- **Antigravity OAuth PKCE & account binding** (`src/lib/oauth/providers/antigravity.js`, `open-sse/providers/registry/antigravity.js`, `src/lib/db/repos/connectionsRepo.js`, `src/shared/components/OAuthModal.js`): adds `authorization_code_pkce` (`S256`), `aicode` scope, `v2/userinfo` lookup with `verified_email` and numeric ID checks, single-use `pendingLogins`, `redirect: "error"`, eligibility/project onboarding, and SHA-256 `antigravityAccountBinding` enforcement on reconnect (allowing initial bind for legacy rows missing both binding and email).
+- **Daily usage API key masking (`AUDIT-002`)** (`src/lib/db/repos/usageRepo.js`): keys daily-summary `stats.byApiKey` buckets by masked API key (`${apiKeyMasked}|${rawModel}|${provider || "unknown"}` or `"local-no-key"`) so raw API keys are never exposed in `GET /api/usage/stats` responses (`7d`/`30d`/`60d`/`all`) and the `lastUsed` overlay aligns with masked bucket keys.
+- **Compatible-provider `/models` SSRF/redirect/proxy guard** (`src/app/api/providers/[id]/models/route.js`): replaces raw `timedFetch` with `fetchCompatibleModels()` enforcing `cache: "no-store"`, `redirect: "error"`, `8s` timeout, `proxyAwareFetch` when proxy/relay/`strictProxy` is configured, `guardedFetch` for direct requests, and `502` on proxy resolution failure.
+- **Forced 401 token refresh** (`src/sse/services/tokenRefresh.js`): wires the previously unused `force` option into `checkAndRefreshToken()` (`(force && creds.refreshToken) || _shouldRefreshCredentials(provider, creds)`) so revoked tokens with future `expiresAt` refresh once during catalog discovery.
+
+## Thinking Replay & Persistence
+
+- **SQLite `thinkingCache` schema & backup exclusion** (`src/lib/db/schema.js`, `src/lib/db/backup.js`): bumps `SCHEMA_VERSION` from `9` to `10`, adds additive `thinkingCache` table and `idx_thinking_expiry`, keeps `KEEP_BACKUPS = 1`, and excludes `thinkingCache` from safety backups.
+- **Provider-scoped replay stores & bounded observation** (`open-sse/services/{thoughtSignatureStore,claudeThinkingStore,codexThinkingStore}.js`, `open-sse/config/{defaultThinkingSignature,runtimeConfig}.js`, `open-sse/providers/schema.js`, `open-sse/translator/schema/{blocks,index,streamEvents}.js`): replaces `.tee()` buffering with single-reader `TransformStream` `observeThinking()` bounded by `THINKING_LIMITS` (`frameChars` 2 MiB, `streamChars` 8 MiB, `items` 256); wires per-provider `thinkingReplay` policies across 12 registries (`anthropic`, `antigravity`, `claude`, `codex`, `deepseek`, `gemini`, `gemini-cli`, `grok-cli`, `opencode-go`, `openrouter`, `vertex`, `xai`).
+- **Executor, handler & translator integration** (`open-sse/executors/{antigravity,claude,codex,google-ai-plan}.js`, `open-sse/handlers/chatCore.js`, `open-sse/handlers/chatCore/nonStreamingHandler.js`, `src/sse/handlers/chat.js`, `open-sse/translator/formats/claude.js`, `open-sse/translator/index.js`, `open-sse/translator/request/{openai-to-gemini,openai-to-vertex}.js`, `open-sse/translator/response/gemini-to-openai.js`, `open-sse/utils/sessionManager.js`): forwards `accountChanged`, `reasoningScope`, and `claudeBinding` through all 3 `executor.execute()` sites (including ClinePass retry); removes synthetic default `thoughtSignature` injection during translation; preserves `CODEX_PERSISTENT` effort handling, `singleAccount`/`startupOverload` logic, `redacted_thinking` blocks under `isBlankThinkingBlock`, and all VansRouter RTK/Headroom/Caveman/Ponytail/OpenCode egress pool logic.
+
+## Model Catalog Sync & Providers
+
+- **Unified provider catalog discovery & background sync** (`src/lib/modelCatalog/{discovery,sync}.js`, `src/lib/db/repos/connectionsRepo.js`, `src/lib/db/index.js`, `src/instrumentation.js`, `src/app/api/providers/route.js`, `src/app/api/providers/[id]/models/route.js`, `src/sse/services/allowedModels.js`, `src/shared/utils/selectableModels.js`): introduces `discoverConnectionModels()` and `getProviderCatalog()` (`MAX_CONCURRENT_SYNCS=4`, backoff, `NEXT_PHASE` build guard, transactional `saveProviderCatalog` stale-account guard); exposes cached catalogs on `GET /api/providers?include=models`; adds `POST /api/providers/[id]/models` force-refresh; preserves live `model.kind` before regex fallback in `allowedModels.js`; keeps Antigravity `project` body + 200 warning degrade and Cline static fallback; removes `"cline"` from `DIRECT_RESOLVERS` so `strictProxy` works cleanly; preserves all `/v1/models` ACL checks and custom-provider multi-connection support.
+- **CodeBuddy live metadata & overrides** (`open-sse/providers/{codebuddyCatalog,codebuddyMetadataOverride,codebuddyModelData,customCapsOverride}.js`, `open-sse/services/codebuddyModels.js`, `open-sse/providers/registry/{codebuddy-cn,codebuddy-intl}.js`): aligns CN/INTL catalogs with unified `CODEBUDDY_MODELS_SNAPSHOT`, supports aliased (`cbcn`/`cbai`) caps/thinking overrides, and restores persisted metadata on cold start.
+- **Wave 1–5 provider, capability, usage & search updates**: updates 25 provider registries, `open-sse/providers/capabilities.js` (including `MUSE_EMBER_CAPS` with `thinkingCanDisable: false`, DeepSeek V4.1 vision aliases, `gemini-helium*`), `open-sse/providers/pricing.js`, `open-sse/providers/thinkingLevels.js`, `open-sse/executors/{default,github}.js`, `open-sse/utils/geminiLongDecode.js`, `open-sse/translator/concerns/thinkingUnified.js`, `open-sse/services/usage/openrouter.js`, `open-sse/services/minimaxModels.js`, ChatGPT unsupported-tool stripping, Cloudflare relay forwarded-header stripping, NVIDIA NIM `forceNonEmptyContentModels`, Jina Search (`async`/`await resolveBaseUrl`), Gemini display name (`Gemini (AI Studio)`), image usage persistence, per-API-key usage reporting, Codex `persistent` effort, Claude->OpenAI `modelMaxOutput` ceiling, and `/v1/models` performance caching.
+
+## Frontend & UX
+
+- **Catalog sync UI & shared selectors** (`src/shared/components/ModelSelectModal.js`, `src/app/(dashboard)/dashboard/providers/[id]/page.js`, `src/app/(dashboard)/dashboard/basic-chat/BasicChatPageClient.js`, `src/app/(dashboard)/dashboard/cli-tools/components/GenericCliToolCard.js`): switches model pickers to `/api/providers?include=models` and adds `Last sync` + `Refresh` controls for live-catalog providers.
+- **Provider sorting & console log colors** (`src/app/(dashboard)/dashboard/providers/page.js`, console log components/helpers): sorts connected providers first (`hasActiveConnection: connected > 0`) and adds `normalizeLogEntry()`-backed log-level colorization compatible with PM2/Docker/plain-string logs.
+
+## Dependencies & Maintenance
+
+- **Security dependency updates** (`package.json`, `pnpm-lock.yaml`, `cli/package.json`, `cli/package-lock.json`, `gitbook/package-lock.json`): bumps `next`, `@next/env`, and `eslint-config-next` to `16.5.3`, `node-forge` to `^1.4.5`, `undici` to `^7.30.5`, and adds `semver@6` (`^6.3.2`) / `semver@7` (`^7.8.6`) overrides. Preserves digest-pinned `Dockerfile` (`@sha256:`), `docker-compose.yml` (`9router-data`), `VansAI` branding, `APP_NAME = "9router"`, and untouched `src/app/globals.css`.
+
+## Deferred / Skipped Upstream Commits
+
+- `bbeb1c13` (combo nested caps auto-switch): skipped — depends on `open-sse/services/capacityAdapter.js`, which is not present in VansRouter.
+- `491df7cd` (OpenCode Free v2 tool contracts + `systemone`): skipped — VansRouter remains on OpenCode Free v1 (v2 returned HTTP 429 in blackbox probing) and `systemone` kind mapping is already present.
+- `4f40dfc4` (Codex namespaced tools): deferred to post-`v0.94.0` to keep tool-translation blast radius bounded.
+- `f19abe47`, `98cf9df5`, `ea8c3e41`, `e6214d74`, `6845ed99`: skipped as non-applicable/already-covered during upstream triage.
+
+## Tests & Verification
+
+- Added/updated regression suites across all 5 waves and the 5 pre-release P1 fixes (`codebuddy-live-metadata`, `codebuddy-metadata-refresh`, `codebuddy-model-capabilities`, `codebuddy-models-route`, `codebuddy-provider-models-route`, `antigravity-thought-signature-family`, `claude-thinking-store`, `antigravity-oauth-adapter`, `usage-api-key-attribution`, `security-core-fixes`, `v1-models-perf-6201`, and 14 route/catalog/snapshot test files).
+- Pre-release audit: 10-agent read-only swarm vote (`5× claude-sonnet-5-5-high` + `5× gemini-helium-medium`) after fixing the 5 P1 findings — **10/10 RILIS** (0 P0/P1 blockers).
+- `git -c core.whitespace=cr-at-eol diff --check 905a469e..HEAD`: clean.
+- `npm run lint:undef`: `no-undef lint: clean` (exit `0`).
+- `npm run lint`: `0 errors, 268 warnings` (exit `0`).
+- `npm run test:server`: **3 passed | 0 failed** (`69.43ms`, exit `0`).
+- `DATA_DIR=$(mktemp -d) npm test`: **617 passed | 19 skipped (636 files)** / **6401 passed | 123 skipped | 1 todo (6525 tests)** (`110.41s`, exit `0`).
+- `SKIP_PREBUILD_LINT=1 npm run build`: pass (`next@16.5.3`, `✅ build complete`, exit `0`).
+- Not live-verified in this environment: 19 skipped real-provider/e2e/benchmark test files requiring external credentials or live upstream services; Antigravity PKCE, CodeBuddy live metadata, and thinking replay persistence were verified via unit tests and mocked payloads only.
+
 # v0.93.4 (2026-12-29)
 
 Hardens first-time password changes against a hardcoded legacy value, removes a dead unauthenticated-check route, fixes `GeminiCLIExecutor.buildHeaders()` model propagation and Claude org-level OAuth usage errors, and replaces the dashboard background grid with a unique component-scoped VansRouter SVG wallpaper with bounded caching.
