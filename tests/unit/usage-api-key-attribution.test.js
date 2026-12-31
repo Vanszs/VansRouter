@@ -54,4 +54,24 @@ describe("Usage stats API key attribution", () => {
         .sort((a, b) => a - b)
     ).toEqual([10, 20]);
   });
+
+  it("keeps distinct tokenless image requests in history and recentRequests", async () => {
+    const timestamp = new Date().toISOString();
+    for (let i = 0; i < 2; i++) {
+      await db.saveRequestUsage({
+        timestamp,
+        provider: "openai",
+        model: "gpt-image-1",
+        connectionId: "c1",
+        apiKey: "sk-img-test-1234",
+        tokens: {},
+        endpoint: "/v1/images/generations",
+        status: "success",
+      });
+    }
+
+    const stats = await db.getUsageStats("24h");
+    expect(stats.byModel["gpt-image-1 (openai)"].requests).toBe(2);
+    expect(stats.recentRequests.filter((r) => r.model === "gpt-image-1")).toHaveLength(2);
+  });
 });

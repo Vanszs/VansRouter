@@ -292,31 +292,44 @@ function comboSeatLimits(combo, combosByName, visiting = new Set()) {
 
 let _modelsFetcherCache = {};
 let _modelsFetcherCacheExpiry = {};
+const _modelsFetcherInflight = new Map();
 const MODELS_FETCHER_CACHE_TTL_MS = 300000;
+const MODELS_FETCHER_ERROR_TTL_MS = 30000;
 const _liveModelsCache = new Map();
 const LIVE_MODELS_CACHE_TTL_MS = 300000;
+
+export function resetModelsFetcherCache() {
+  _modelsFetcherCache = {};
+  _modelsFetcherCacheExpiry = {};
+  _modelsFetcherInflight.clear();
+}
 
 export async function fetchModelsFetcherIds(providerId, providerInfo) {
   const fetcher = providerInfo?.modelsFetcher;
   if (!fetcher?.url) return [];
 
   const now = Date.now();
-  if (_modelsFetcherCache[providerId] && now < (_modelsFetcherCacheExpiry[providerId] || 0)) {
-    return _modelsFetcherCache[providerId];
+  if (now < (_modelsFetcherCacheExpiry[providerId] || 0)) {
+    return _modelsFetcherCache[providerId] || [];
+  }
+  if (_modelsFetcherInflight.has(providerId)) {
+    return _modelsFetcherInflight.get(providerId);
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(fetcher.url, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" },
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      return _modelsFetcherCacheExpiry[providerId] > now ? _modelsFetcherCache[providerId] : [];
-    }
+  const promise = (async () => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(fetcher.url, {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        _modelsFetcherCacheExpiry[providerId] = Date.now() + MODELS_FETCHER_ERROR_TTL_MS;
+        return _modelsFetcherCache[providerId] || [];
+      }
 
     const data = await response.json();
     let rawModels;
@@ -360,10 +373,15 @@ export async function fetchModelsFetcherIds(providerId, providerInfo) {
     _modelsFetcherCacheExpiry[providerId] = now + MODELS_FETCHER_CACHE_TTL_MS;
     return result;
   } catch {
+    _modelsFetcherCacheExpiry[providerId] = Date.now() + MODELS_FETCHER_ERROR_TTL_MS;
     return _modelsFetcherCache[providerId] || [];
   } finally {
     clearTimeout(timeoutId);
+    _modelsFetcherInflight.delete(providerId);
   }
+  })();
+  _modelsFetcherInflight.set(providerId, promise);
+  return promise;
 }
 
 if (!globalThis._compatibleModelsCache) globalThis._compatibleModelsCache = new Map();
@@ -452,7 +470,9 @@ async function loadDbData() {
   const disabledByAlias = disabledRes.status === "fulfilled" && disabledRes.value ? disabledRes.value : {};
 
   const dbAvailable = connRes.status === "fulfilled" || comboRes.status === "fulfilled";
-  const isDisabled = (alias, modelId) => Array.isArray(disabledByAlias[alias]) && disabledByAlias[alias].includes(modelId);
+  const isDisabled = (alias, modelId) =>
+    Array.isArray(disabledByAlias[alias]) &&
+    (disabledByAlias[alias].includes("*") || disabledByAlias[alias].includes(modelId));
 
   const activeConnectionByProvider = new Map();
   for (const conn of connections) {
@@ -721,7 +741,7 @@ async function buildFreeProviderIds(providerId, providerInfo, kindFilter, custom
   const modelIds = (PROVIDER_MODELS[outputAlias] || []).map((m) => m.id);
 
   let fetcherModelIds = [];
-  if (providerInfo.modelsFetcher) {
+  if (providerInfo.modelsFetcher && !isDisabled(outputAlias, "*") && !isDisabled(providerId, "*")) {
     fetcherModelIds = await fetchModelsFetcherIds(providerId, providerInfo);
   }
 
@@ -804,7 +824,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       // Selectable reasoning levels (same set the dashboard picker shows).
       const slash = entry.id.indexOf("/");
       const providerId = ALIAS_TO_PROVIDER_ID[entry.owned_by] || entry.owned_by;
-      const thinkingLevels = slash > 0 ? getThinkingLevels(providerId, entry.id.slice(slash + 1)) : null;
+      const thinkingLevels = slash > 0 ? getThinkingLevels(providerId, entry.id.slice(slash + 1), entry.capabilities || null) : null;
       if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) model.thinking_levels = thinkingLevels;
     }
     dedupedModels.push(model);

@@ -1508,6 +1508,39 @@ export const PATTERN_CAPABILITIES = [
 
   // ── DeepSeek (thinking.enabled + reasoning_effort; r1 = thinking-only) ─
   {
+    pattern: "*deepseek-v4.*",
+    caps: {
+      vision: true,
+      reasoning: true,
+      thinkingFormat: "deepseek",
+      thinkingEffortSupported: true,
+      contextWindow: 1000000,
+      maxOutput: 128000,
+    },
+  },
+  {
+    pattern: "*deepseek-v4-1*",
+    caps: {
+      vision: true,
+      reasoning: true,
+      thinkingFormat: "deepseek",
+      thinkingEffortSupported: true,
+      contextWindow: 1000000,
+      maxOutput: 128000,
+    },
+  },
+  {
+    pattern: "*deepseek-v41*",
+    caps: {
+      vision: true,
+      reasoning: true,
+      thinkingFormat: "deepseek",
+      thinkingEffortSupported: true,
+      contextWindow: 1000000,
+      maxOutput: 128000,
+    },
+  },
+  {
     pattern: "*deepseek-v4*",
     caps: {
       reasoning: true,
@@ -1621,6 +1654,20 @@ export const PATTERN_CAPABILITIES = [
   // Multimodal (text+image); OpenAI Responses reasoning supports up to xhigh.
   { pattern: "*muse*spark*", caps: { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 } },
 
+  // ── Meta Muse Ember (models.dev: 1048576 context, 524288 output, image/video/pdf input, reasoning) ─
+  {
+    pattern: "*muse*ember*",
+    caps: {
+      vision: true,
+      videoInput: true,
+      pdf: true,
+      reasoning: true,
+      thinkingFormat: "openai",
+      thinkingCanDisable: false,
+      contextWindow: 1048576,
+      maxOutput: 524288,
+    },
+  },
   // ── Others ───────────────────────────────────────────────────────
   {
     pattern: "*hunyuan*",
@@ -1821,8 +1868,13 @@ export function getCapabilitiesForModel(provider, model, catalogProvider = provi
   if (exact) return refine(exact, catalogProvider, model, provider);
 
   // 3. Pattern match (first match wins), refined by catalog + name heuristic
+  const patternModel = normalizedModel.replace(/[\s_]+/g, "-");
   for (const { pattern, caps } of PATTERN_CAPABILITIES) {
-    if (matchPattern(pattern, normalizedModel) || matchPattern(pattern, model)) {
+    if (
+      matchPattern(pattern, normalizedModel) ||
+      matchPattern(pattern, model) ||
+      (patternModel !== normalizedModel && matchPattern(pattern, patternModel))
+    ) {
       return refine(caps, catalogProvider, model, provider);
     }
   }
