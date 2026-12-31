@@ -1,0 +1,168 @@
+1:"$Sreact.fragment"
+2:"/VansRouter/_next/static/chunks/0_tqktpw_48d3.js"
+3:I[39756,["$2"],"default"]
+4:I[37457,["$2"],"default"]
+d:"/VansRouter/_next/static/chunks/1fpk0gcz_zkp4.js"
+e:I[81956,["$2","$d"],"default"]
+f:I[22982,["$2","$d"],"default"]
+14:"ViewportBoundary"
+15:I[97367,["$2"],"$14"]
+16:"MetadataBoundary"
+17:I[97367,["$2"],"$16"]
+18:"$Sreact.suspense"
+:HL["/VansRouter/_next/static/chunks/0zq1af3eajaxe.css","style"]
+6:X
+9:X
+9:C
+10:Td70,# Integración con OpenAI Codex CLI
+
+Integra VansRouter con OpenAI Codex CLI para enrutar tus solicitudes de la API de OpenAI a través del sistema de enrutamiento inteligente de VansRouter.
+
+## Requisitos previos
+
+- OpenAI Codex CLI instalado
+- VansRouter ejecutándose localmente o endpoint en la nube configurado
+- API key del dashboard de VansRouter
+
+## Configuración
+
+### 1. Configurar variables de entorno
+
+Establece las siguientes variables de entorno en tu archivo de configuración del shell (`~/.bashrc`, `~/.zshrc`, o `~/.bash_profile`):
+
+```bash
+# Base URL for VansRouter
+export OPENAI_BASE_URL="http://localhost:20128/v1"
+
+# API Key from VansRouter dashboard
+export OPENAI_API_KEY="your-vansrouter-api-key"
+```
+
+### 2. Recargar la configuración del shell
+
+```bash
+source ~/.zshrc  # o ~/.bashrc
+```
+
+### 3. Verificar la configuración
+
+Verifica que las variables de entorno estén configuradas correctamente:
+
+```bash
+echo $OPENAI_BASE_URL
+echo $OPENAI_API_KEY
+```
+
+## Modelos disponibles
+
+VansRouter proporciona los siguientes modelos de Codex:
+
+| ID del modelo | Descripción |
+|----------|-------------|
+| `cx/gpt-5.2-codex` | GPT-5.2 Codex - Última versión |
+| `cx/gpt-5.1-codex-max` | GPT-5.1 Codex Max - Contexto extendido |
+
+## Ejemplos de uso
+
+### Uso básico
+
+```bash
+# Usar GPT-5.2 Codex
+codex --model cx/gpt-5.2-codex "Write a function to sort an array"
+
+# Usar GPT-5.1 Codex Max
+codex --model cx/gpt-5.1-codex-max "Explain this complex algorithm"
+```
+
+### Generación de código
+
+```bash
+codex --model cx/gpt-5.2-codex "Create a REST API endpoint for user authentication"
+```
+
+### Explicación de código
+
+```bash
+codex --model cx/gpt-5.1-codex-max "Explain what this code does: $(cat myfile.js)"
+```
+
+## Archivo de configuración
+
+También puedes configurar Codex CLI usando un archivo de configuración. Crea o edita `~/.codex/config.json`:
+
+```json
+{
+  "baseUrl": "http://localhost:20128/v1",
+  "apiKey": "your-vansrouter-api-key",
+  "defaultModel": "cx/gpt-5.2-codex"
+}
+```
+
+## Solución de problemas
+
+### Errores de autenticación
+
+Si encuentras errores de autenticación:
+
+1. Verifica que tu API key sea correcta en el dashboard de VansRouter
+2. Verifica que la variable de entorno `OPENAI_API_KEY` esté configurada
+3. Asegúrate de que la API key no haya expirado
+
+### Problemas de conexión
+
+Si encuentras errores de conexión:
+
+1. Verifica que VansRouter esté corriendo: `curl http://localhost:20128/health`
+2. Verifica que las variables de entorno estén configuradas correctamente
+3. Asegúrate de que ningún firewall esté bloqueando el puerto 20128
+
+### Modelo no disponible
+
+Si obtienes errores de "modelo no disponible":
+
+1. Verifica que el nombre del modelo coincida con tu configuración de VansRouter
+2. Verifica que la conexión del proveedor de OpenAI esté activa en el dashboard de VansRouter
+3. Asegúrate de que el modelo esté disponible en tus proveedores conectados
+
+## Endpoint en la nube
+
+Para usar el endpoint en la nube de VansRouter en lugar de localhost:
+
+```bash
+export OPENAI_BASE_URL="http://localhost:20128"
+```
+
+Asegúrate de haber configurado tu API key en el dashboard en la nube de VansRouter.
+
+## Configuración avanzada
+
+### Timeout personalizado
+
+```bash
+export OPENAI_TIMEOUT=60  # segundos
+```
+
+### Modo debug
+
+Habilita el modo debug para ver logs detallados de request/response:
+
+```bash
+export CODEX_DEBUG=true
+codex --model cx/gpt-5.2-codex "Your prompt"
+```
+c:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","$Le",null,{"headings":[{"level":2,"text":"Requisitos previos","id":"requisitos-previos"},{"level":2,"text":"Configuración","id":"configuración"},{"level":3,"text":"1. Configurar variables de entorno","id":"1-configurar-variables-de-entorno"},{"level":3,"text":"2. Recargar la configuración del shell","id":"2-recargar-la-configuración-del-shell"},{"level":3,"text":"3. Verificar la configuración","id":"3-verificar-la-configuración"},{"level":2,"text":"Modelos disponibles","id":"modelos-disponibles"},{"level":2,"text":"Ejemplos de uso","id":"ejemplos-de-uso"},{"level":3,"text":"Uso básico","id":"uso-básico"},{"level":3,"text":"Generación de código","id":"generación-de-código"},{"level":3,"text":"Explicación de código","id":"explicación-de-código"},{"level":2,"text":"Archivo de configuración","id":"archivo-de-configuración"},{"level":2,"text":"Solución de problemas","id":"solución-de-problemas"},{"level":3,"text":"Errores de autenticación","id":"errores-de-autenticación"},{"level":3,"text":"Problemas de conexión","id":"problemas-de-conexión"},{"level":3,"text":"Modelo no disponible","id":"modelo-no-disponible"},{"level":2,"text":"Endpoint en la nube","id":"endpoint-en-la-nube"},{"level":2,"text":"Configuración avanzada","id":"configuración-avanzada"},{"level":3,"text":"Timeout personalizado","id":"timeout-personalizado"},{"level":3,"text":"Modo debug","id":"modo-debug"}],"lang":"es","children":["$","$Lf",null,{"content":"$10"}]}],["$L11"],"$L12"]}],"p":"$@13","v":null,"s":"$6"}}]]
+a:[["children",{"s":{"n":"slug","t":"c","k":"integration/codex","s":[]},"h":131168,"d":{"r":["$","$1","c",{"children":[null,["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]}],"p":"$@b","v":"$9","s":"$6"},"c":"$Qc"}]]
+7:[["children",{"s":{"n":"lang","t":"d","k":"es","s":[]},"h":393312,"d":{"r":["$","$1","c",{"children":[null,["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]}],"p":"$@8","v":"$9","s":"$6"},"c":"$Qa"}]]
+0:{"t":{"t":{"s":"","h":262224,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/VansRouter/_next/static/chunks/0zq1af3eajaxe.css","precedence":"next"}],["$","script","script-0",{"src":"/VansRouter/_next/static/chunks/0_tqktpw_48d3.js","async":true}]],["$","html",null,{"lang":"en","children":[["$","head",null,{}],["$","body",null,{"className":"bg-[#FCFBF9] text-[#6B7280]","children":["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}],"notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]]}]}]]}]]}],"p":"$@5","v":null,"s":"$6"},"c":"$Q7"},"h":{"r":["$","$1","h",{"children":[null,["$","$L15",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L17",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$18",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"9Router Documentation"}],["$","meta","1",{"name":"description","content":"Smart AI model router - Maximize subscriptions, minimize costs"}]]}]}],null]}],null]}],"p":"$@19","v":null,"s":"$6"}},"u":"$@1a","b":"GHh4h9bZKUYusM43sp654"}
+1b:I[97367,["$2"],"OutletBoundary"]
+11:["$","script","script-0",{"src":"/VansRouter/_next/static/chunks/1fpk0gcz_zkp4.js","async":true}]
+12:["$","$L1b",null,{"children":["$","$18",null,{"name":"Next.MetadataOutlet","children":"$@1c"}]}]
+6:300
+1c:null
+1a:true
+6:C
+b:"$undefined"
+8:"$undefined"
+5:"$undefined"
+19:"$undefined"
+13:"$undefined"

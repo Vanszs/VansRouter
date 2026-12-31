@@ -1,0 +1,159 @@
+1:"$Sreact.fragment"
+2:"/VansRouter/_next/static/chunks/0_tqktpw_48d3.js"
+3:I[39756,["$2"],"default"]
+4:I[37457,["$2"],"default"]
+d:"/VansRouter/_next/static/chunks/1fpk0gcz_zkp4.js"
+e:I[81956,["$2","$d"],"default"]
+f:I[22982,["$2","$d"],"default"]
+14:"ViewportBoundary"
+15:I[97367,["$2"],"$14"]
+16:"MetadataBoundary"
+17:I[97367,["$2"],"$16"]
+18:"$Sreact.suspense"
+:HL["/VansRouter/_next/static/chunks/0zq1af3eajaxe.css","style"]
+6:X
+9:X
+9:C
+10:Tb85,# Roo AI 助手集成
+
+将 VansRouter 与 Roo AI 助手集成,通过统一界面访问多个 AI 模型。
+
+## 前置要求
+
+- 已安装 Roo AI 助手
+- 来自 [仪表盘](http://localhost:20128/dashboard) 的 VansRouter API key
+- VansRouter 正在运行(本地或云端)
+
+## 配置步骤
+
+### 1. 打开 Roo 设置
+
+启动 Roo AI 助手并打开设置面板。
+
+### 2. 配置 API Provider
+
+1. 进入 **API Provider** 设置
+2. 选择 **Ollama** 作为 provider 类型
+3. 配置以下设置:
+
+**本地 VansRouter:**
+```
+Base URL: http://localhost:20128/v1
+API Key: your-api-key-from-dashboard
+```
+
+**云端 VansRouter:**
+```
+Base URL: http://localhost:20128/v1
+API Key: your-api-key-from-dashboard
+```
+
+### 3. 选择模型
+
+从可用的 VansRouter 模型中选择:
+
+**Claude 模型:**
+- `cc/claude-opus-4-5-20251101` - 最强
+- `cc/claude-sonnet-4-20250514` - 平衡
+- `cc/claude-haiku-4-20250514` - 快速
+
+**DeepSeek 模型:**
+- `cx/deepseek-chat` - 通用
+- `cx/deepseek-reasoner` - 复杂推理
+
+**GLM 模型:**
+- `glm/glm-4-plus` - 高级
+- `glm/glm-4-flash` - 快速响应
+
+### 4. 测试连接
+
+发送测试消息验证集成:
+
+```
+Hello! Can you confirm you're connected through VansRouter?
+```
+
+## 使用示例
+
+### 基础聊天
+```
+向 Roo 提问: "Explain quantum computing in simple terms"
+模型: cc/claude-sonnet-4-20250514
+```
+
+### 代码生成
+```
+向 Roo 提问: "Write a Python function to calculate Fibonacci numbers"
+模型: cx/deepseek-chat
+```
+
+### 复杂推理
+```
+向 Roo 提问: "Analyze the trade-offs between microservices and monolithic architecture"
+模型: cx/deepseek-reasoner
+```
+
+## 模型选择建议
+
+- **快速任务**:使用 `cc/claude-haiku-4-20250514` 或 `glm/glm-4-flash`
+- **均衡性能**:使用 `cc/claude-sonnet-4-20250514` 或 `cx/deepseek-chat`
+- **复杂推理**:使用 `cc/claude-opus-4-5-20251101` 或 `cx/deepseek-reasoner`
+- **成本优化**:使用 DeepSeek 或 GLM 模型
+
+## 故障排除
+
+### 连接失败
+- 确认 VansRouter 正在运行:`curl http://localhost:20128/health`
+- 检查 API key 是否正确
+- 确保 Base URL 末尾包含 `/v1`
+
+### 模型不可用
+- 检查模型名是否完全匹配(大小写敏感)
+- 确认 VansRouter 套餐中已启用该模型
+- 尝试列表中的其他模型
+
+### 响应缓慢
+- 切换到更快的模型(haiku、flash)
+- 检查网络连接
+- 查看 VansRouter 日志排查问题
+
+## 高级配置
+
+### 自定义模型别名
+
+可在 Roo 设置中为常用模型创建快捷别名:
+
+```
+别名: "fast" → cc/claude-haiku-4-20250514
+别名: "smart" → cc/claude-opus-4-5-20251101
+别名: "code" → cx/deepseek-chat
+```
+
+### 多个配置文件
+
+为不同场景设置不同配置:
+- **开发**:DeepSeek 模型用于编码
+- **写作**:Claude 模型用于内容创作
+- **研究**:Reasoner 模型用于分析
+
+## 下一步
+
+- [配置 Cursor](cursor.md) 进行 IDE 集成
+- [设置 Continue](continue.md) 用于 VSCode
+- [探索 CLI 用法](../cli/basic-usage.md)
+c:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","$Le",null,{"headings":[{"level":2,"text":"前置要求","id":"前置要求"},{"level":2,"text":"配置步骤","id":"配置步骤"},{"level":3,"text":"1. 打开 Roo 设置","id":"1-打开-roo-设置"},{"level":3,"text":"2. 配置 API Provider","id":"2-配置-api-provider"},{"level":3,"text":"3. 选择模型","id":"3-选择模型"},{"level":3,"text":"4. 测试连接","id":"4-测试连接"},{"level":2,"text":"使用示例","id":"使用示例"},{"level":3,"text":"基础聊天","id":"基础聊天"},{"level":3,"text":"代码生成","id":"代码生成"},{"level":3,"text":"复杂推理","id":"复杂推理"},{"level":2,"text":"模型选择建议","id":"模型选择建议"},{"level":2,"text":"故障排除","id":"故障排除"},{"level":3,"text":"连接失败","id":"连接失败"},{"level":3,"text":"模型不可用","id":"模型不可用"},{"level":3,"text":"响应缓慢","id":"响应缓慢"},{"level":2,"text":"高级配置","id":"高级配置"},{"level":3,"text":"自定义模型别名","id":"自定义模型别名"},{"level":3,"text":"多个配置文件","id":"多个配置文件"},{"level":2,"text":"下一步","id":"下一步"}],"lang":"zh-CN","children":["$","$Lf",null,{"content":"$10"}]}],["$L11"],"$L12"]}],"p":"$@13","v":null,"s":"$6"}}]]
+a:[["children",{"s":{"n":"slug","t":"c","k":"integration/roo","s":[]},"h":131168,"d":{"r":["$","$1","c",{"children":[null,["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]}],"p":"$@b","v":"$9","s":"$6"},"c":"$Qc"}]]
+7:[["children",{"s":{"n":"lang","t":"d","k":"zh-CN","s":[]},"h":393312,"d":{"r":["$","$1","c",{"children":[null,["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]}],"p":"$@8","v":"$9","s":"$6"},"c":"$Qa"}]]
+0:{"t":{"t":{"s":"","h":262224,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/VansRouter/_next/static/chunks/0zq1af3eajaxe.css","precedence":"next"}],["$","script","script-0",{"src":"/VansRouter/_next/static/chunks/0_tqktpw_48d3.js","async":true}]],["$","html",null,{"lang":"en","children":[["$","head",null,{}],["$","body",null,{"className":"bg-[#FCFBF9] text-[#6B7280]","children":["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}],"notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]]}]}]]}]]}],"p":"$@5","v":null,"s":"$6"},"c":"$Q7"},"h":{"r":["$","$1","h",{"children":[null,["$","$L15",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L17",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$18",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"9Router Documentation"}],["$","meta","1",{"name":"description","content":"Smart AI model router - Maximize subscriptions, minimize costs"}]]}]}],null]}],null]}],"p":"$@19","v":null,"s":"$6"}},"u":"$@1a","b":"GHh4h9bZKUYusM43sp654"}
+1b:I[97367,["$2"],"OutletBoundary"]
+11:["$","script","script-0",{"src":"/VansRouter/_next/static/chunks/1fpk0gcz_zkp4.js","async":true}]
+12:["$","$L1b",null,{"children":["$","$18",null,{"name":"Next.MetadataOutlet","children":"$@1c"}]}]
+6:300
+1c:null
+1a:true
+6:C
+b:"$undefined"
+8:"$undefined"
+5:"$undefined"
+19:"$undefined"
+13:"$undefined"

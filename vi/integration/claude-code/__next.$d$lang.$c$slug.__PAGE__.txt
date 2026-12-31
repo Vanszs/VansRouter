@@ -1,0 +1,141 @@
+1:"$Sreact.fragment"
+2:"/VansRouter/_next/static/chunks/0_tqktpw_48d3.js"
+3:I[39756,["$2"],"default"]
+4:I[37457,["$2"],"default"]
+d:"/VansRouter/_next/static/chunks/1fpk0gcz_zkp4.js"
+e:I[81956,["$2","$d"],"default"]
+f:I[22982,["$2","$d"],"default"]
+14:"ViewportBoundary"
+15:I[97367,["$2"],"$14"]
+16:"MetadataBoundary"
+17:I[97367,["$2"],"$16"]
+18:"$Sreact.suspense"
+:HL["/VansRouter/_next/static/chunks/0zq1af3eajaxe.css","style"]
+6:X
+9:X
+9:C
+10:Tac7,# Tích hợp Claude Code
+
+Tích hợp VansRouter với Claude Code CLI để định tuyến request API Anthropic qua hệ thống routing thông minh của VansRouter.
+
+## Yêu cầu
+
+- Claude Code CLI đã cài đặt
+- VansRouter đang chạy cục bộ hoặc cloud endpoint đã cấu hình
+- API key từ VansRouter dashboard
+
+## Setup
+
+### 1. Cấu hình biến môi trường
+
+Đặt các biến môi trường sau trong file cấu hình shell (`~/.bashrc`, `~/.zshrc`, hoặc `~/.bash_profile`):
+
+```bash
+# Base URL for VansRouter
+export ANTHROPIC_BASE_URL="http://localhost:20128/v1"
+
+# Optional: Set default models for aliases
+export ANTHROPIC_DEFAULT_OPUS_MODEL="cc/claude-opus-4-5-20251101"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="cc/claude-sonnet-4-5-20250929"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="cc/claude-haiku-4-5-20251001"
+```
+
+### 2. Reload Shell Configuration
+
+```bash
+source ~/.zshrc  # or ~/.bashrc
+```
+
+### 3. Xác minh Cấu hình
+
+Kiểm tra các biến môi trường đã set đúng:
+
+```bash
+echo $ANTHROPIC_BASE_URL
+```
+
+## Model Aliases
+
+Claude Code hỗ trợ các alias model sau ánh xạ sang model VansRouter:
+
+| Alias | Model | Biến môi trường |
+|-------|-------|---------------------|
+| `opus` | Claude Opus 4.5 | `ANTHROPIC_DEFAULT_OPUS_MODEL` |
+| `sonnet` | Claude Sonnet 4.5 | `ANTHROPIC_DEFAULT_SONNET_MODEL` |
+| `haiku` | Claude Haiku 4.5 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` |
+
+## Ví dụ Sử dụng
+
+### Dùng Model Aliases
+
+```bash
+# Use Opus model
+claude --model opus "Explain quantum computing"
+
+# Use Sonnet model
+claude --model sonnet "Write a Python function"
+
+# Use Haiku model
+claude --model haiku "Quick code review"
+```
+
+### Dùng Full Model Names
+
+```bash
+claude --model cc/claude-opus-4-5-20251101 "Your prompt here"
+```
+
+## File Settings
+
+Claude Code lưu cấu hình trong `~/.claude/settings.json`. Bạn có thể sửa file này thủ công nếu cần:
+
+```json
+{
+  "baseUrl": "http://localhost:20128/v1",
+  "defaultModel": "sonnet"
+}
+```
+
+## Troubleshooting
+
+### Lỗi Connection
+
+Nếu gặp lỗi kết nối:
+
+1. Xác minh VansRouter đang chạy: `curl http://localhost:20128/health`
+2. Kiểm tra biến môi trường đã set đúng
+3. Đảm bảo không firewall nào chặn port 20128
+
+### Model Not Found
+
+Nếu gặp lỗi "model not found":
+
+1. Xác minh tên model khớp với cấu hình VansRouter
+2. Kiểm tra kết nối provider đang hoạt động trong VansRouter dashboard
+3. Đảm bảo model có sẵn trong các provider đã kết nối
+
+## Cloud Endpoint
+
+Để dùng VansRouter cloud endpoint thay vì localhost:
+
+```bash
+export ANTHROPIC_BASE_URL="http://localhost:20128"
+```
+
+Đảm bảo bạn đã cấu hình API key trong VansRouter cloud dashboard.
+c:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","$Le",null,{"headings":[{"level":2,"text":"Yêu cầu","id":"yêu-cầu"},{"level":2,"text":"Setup","id":"setup"},{"level":3,"text":"1. Cấu hình biến môi trường","id":"1-cấu-hình-biến-môi-trường"},{"level":3,"text":"2. Reload Shell Configuration","id":"2-reload-shell-configuration"},{"level":3,"text":"3. Xác minh Cấu hình","id":"3-xác-minh-cấu-hình"},{"level":2,"text":"Model Aliases","id":"model-aliases"},{"level":2,"text":"Ví dụ Sử dụng","id":"ví-dụ-sử-dụng"},{"level":3,"text":"Dùng Model Aliases","id":"dùng-model-aliases"},{"level":3,"text":"Dùng Full Model Names","id":"dùng-full-model-names"},{"level":2,"text":"File Settings","id":"file-settings"},{"level":2,"text":"Troubleshooting","id":"troubleshooting"},{"level":3,"text":"Lỗi Connection","id":"lỗi-connection"},{"level":3,"text":"Model Not Found","id":"model-not-found"},{"level":2,"text":"Cloud Endpoint","id":"cloud-endpoint"}],"lang":"vi","children":["$","$Lf",null,{"content":"$10"}]}],["$L11"],"$L12"]}],"p":"$@13","v":null,"s":"$6"}}]]
+a:[["children",{"s":{"n":"slug","t":"c","k":"integration/claude-code","s":[]},"h":131168,"d":{"r":["$","$1","c",{"children":[null,["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]}],"p":"$@b","v":"$9","s":"$6"},"c":"$Qc"}]]
+7:[["children",{"s":{"n":"lang","t":"d","k":"vi","s":[]},"h":393312,"d":{"r":["$","$1","c",{"children":[null,["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]}],"p":"$@8","v":"$9","s":"$6"},"c":"$Qa"}]]
+0:{"t":{"t":{"s":"","h":262224,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/VansRouter/_next/static/chunks/0zq1af3eajaxe.css","precedence":"next"}],["$","script","script-0",{"src":"/VansRouter/_next/static/chunks/0_tqktpw_48d3.js","async":true}]],["$","html",null,{"lang":"en","children":[["$","head",null,{}],["$","body",null,{"className":"bg-[#FCFBF9] text-[#6B7280]","children":["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}],"notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]]}]}]]}]]}],"p":"$@5","v":null,"s":"$6"},"c":"$Q7"},"h":{"r":["$","$1","h",{"children":[null,["$","$L15",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L17",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$18",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"9Router Documentation"}],["$","meta","1",{"name":"description","content":"Smart AI model router - Maximize subscriptions, minimize costs"}]]}]}],null]}],null]}],"p":"$@19","v":null,"s":"$6"}},"u":"$@1a","b":"GHh4h9bZKUYusM43sp654"}
+1b:I[97367,["$2"],"OutletBoundary"]
+11:["$","script","script-0",{"src":"/VansRouter/_next/static/chunks/1fpk0gcz_zkp4.js","async":true}]
+12:["$","$L1b",null,{"children":["$","$18",null,{"name":"Next.MetadataOutlet","children":"$@1c"}]}]
+6:300
+1c:null
+1a:true
+6:C
+b:"$undefined"
+8:"$undefined"
+5:"$undefined"
+19:"$undefined"
+13:"$undefined"
