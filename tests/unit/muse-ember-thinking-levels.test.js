@@ -12,7 +12,7 @@ import { setCustomCapsSource } from "../../open-sse/providers/capabilities.js";
 // effort max was clamped to xhigh on the wire. The declared-caps stub below
 // stands in for the custom-model caps / catalog that make the model reasoning-
 // capable in production (master has no built-in muse-ember caps row yet).
-const LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 describe("Muse Ember thinking levels include max", () => {
   afterEach(() => setCustomCapsSource(null));
@@ -20,11 +20,9 @@ describe("Muse Ember thinking levels include max", () => {
   const stubReasoning = () =>
     setCustomCapsSource({ getDeclaredCaps: () => ({ reasoning: true }) });
 
-  it("opencode-go offers max (without none because main sets thinkingCanDisable: false)", () => {
+  it("opencode-go offers max (without none because thinkingCanDisable: false)", () => {
     stubReasoning();
-    expect(getThinkingLevels("opencode-go", "muse-ember-1.1")).toEqual(
-      LEVELS.filter((level) => level !== "none"),
-    );
+    expect(getThinkingLevels("opencode-go", "muse-ember-1.1")).toEqual(LEVELS);
   });
 
   it("openrouter offers max", () => {

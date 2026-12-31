@@ -68,4 +68,15 @@ describe("Gemini 4 Argon is not registered on Antigravity", () => {
       expect(getModelUpstreamId(alias, "gemini-4-argon")).toBe("gemini-4-argon");
     }
   });
+
+  it.each([
+    ["gemini-4-neon-xhigh", { reasoning: { effort: "xhigh" } }, "gemini-4-neon-xhigh(xhigh)"],
+    ["gemini-4-neon-xhigh", { reasoning: { effort: "max" } }, "gemini-4-neon-xhigh(xhigh)"],
+    ["gemini-4-hydrogen-xhigh", { reasoning_effort: "xhigh" }, "gemini-4-hydrogen-xhigh(xhigh)"],
+    ["claude-opus-5-5-max", { output_config: { effort: "max" } }, "claude-opus-5-5-max(max)"],
+    ["claude-sonnet-5-5-max", { output_config: { effort: "max" } }, "claude-sonnet-5-5-max(max)"],
+    ["gemini-4-neon-xhigh", { reasoning_effort: "low" }, "gemini-4-neon-xhigh(low)"],
+  ])("preserves explicit tiered model %s when client body also sends effort", (modelId, clientBody, expectedUpstream) => {
+    expect(getModelUpstreamId("ag", modelId, clientBody)).toBe(expectedUpstream);
+  });
 });

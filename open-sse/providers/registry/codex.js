@@ -3,6 +3,9 @@
 const CODEX_CLI_VERSION = "0.177.1";
 // GPT-6 Sol/Luna (responses-lite) accept the full effort ladder, including xhigh.
 const GPT_6_LITE_THINKING_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+// Codex manages long-running turns locally and disables the fixed effort on the wire.
+export const CODEX_PERSISTENT = { level: "persistent", wireEffort: "disabled" };
+const GPT_6_3_ASTRA_THINKING_LEVELS = [...GPT_6_LITE_THINKING_LEVELS, CODEX_PERSISTENT.level];
 
 export default {
   id: "codex",
@@ -54,8 +57,8 @@ export default {
   },
   models: [
     // GPT 6.3 needs a Codex client identity >= 0.177.0 (older versions get model_not_found).
-    { id: "gpt-6.3-astra", name: "GPT 6.3 Astra", responsesLite: true, thinkingLevels: GPT_6_LITE_THINKING_LEVELS },
-    { id: "gpt-6.3-astra[1m]", name: "GPT 6.3 Astra (extended context)", upstreamModelId: "gpt-6.3-astra", responsesLite: true, thinkingLevels: GPT_6_LITE_THINKING_LEVELS },
+    { id: "gpt-6.3-astra", name: "GPT 6.3 Astra", responsesLite: true, thinkingLevels: GPT_6_3_ASTRA_THINKING_LEVELS },
+    { id: "gpt-6.3-astra[1m]", name: "GPT 6.3 Astra (extended context)", upstreamModelId: "gpt-6.3-astra", responsesLite: true, thinkingLevels: GPT_6_3_ASTRA_THINKING_LEVELS },
     // GPT 6.2 needs a Codex client identity >= 0.166.0 (the backend rejects older versions).
     { id: "gpt-6.2-sol", name: "GPT 6.2 Sol", responsesLite: true, thinkingLevels: GPT_6_LITE_THINKING_LEVELS },
     { id: "gpt-6.2-sol[1m]", name: "GPT 6.2 Sol (extended context)", upstreamModelId: "gpt-6.2-sol", responsesLite: true, thinkingLevels: GPT_6_LITE_THINKING_LEVELS },

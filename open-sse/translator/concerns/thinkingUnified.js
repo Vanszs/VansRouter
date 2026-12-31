@@ -5,6 +5,7 @@
 import { getCapabilitiesForModel, isGemini4Model } from "../../providers/capabilities.js";
 import { PROVIDERS } from "../../providers/index.js";
 import { getThinkingLevels } from "../../providers/thinkingLevels.js";
+import { CODEX_PERSISTENT } from "../../providers/registry/codex.js";
 import { LEVEL_TO_BUDGET, budgetToLevel, effortToBudget, effortToThinkingLevel } from "./thinking.js";
 
 // Map a target wire-format to its native thinking format (when capability has none).
@@ -38,6 +39,7 @@ export function parseSuffix(model) {
   const raw = m[2].trim().toLowerCase();
   if (raw === "none" || raw === "off") return { cleanModel, override: { mode: "none" } };
   if (raw === "auto") return { cleanModel, override: { mode: "auto" } };
+  if (raw === CODEX_PERSISTENT.level) return { cleanModel, override: { mode: "level", level: raw } };
   if (/^\d+$/.test(raw)) return { cleanModel, override: { mode: "budget", budget: Number(raw) } };
   if (LEVEL_TO_BUDGET[raw] !== undefined) return { cleanModel, override: { mode: "level", level: raw } };
   return { cleanModel, override: null };
@@ -485,13 +487,17 @@ export function applyThinking(targetFormat, model, body, provider = null, intent
   if (!body || typeof body !== "object") return body;
 
   const { cleanModel, override } = parseSuffix(model);
-  const cfg = override || intent || extractThinking(body);
+  let cfg = override || intent || extractThinking(body);
   const caps = getCapabilitiesForModel(provider, cleanModel);
 
   // Model cannot reason → strip any stray thinking fields.
   if (!caps.reasoning) {
     stripAll(body);
     return body;
+  }
+  const supportedLevels = getThinkingLevels(provider, cleanModel);
+  if (override?.level === CODEX_PERSISTENT.level && !supportedLevels?.includes(override.level)) {
+    cfg = intent || extractThinking(body);
   }
   const fmt = resolveFormat(targetFormat, cleanModel, provider);
   // AgentRouter proxies GLM-5.x through a Claude-format transport, but the
@@ -525,6 +531,6 @@ export function applyThinking(targetFormat, model, body, provider = null, intent
   stripAll(body);
   // Declared level ceiling for this model, so a format's effort mapping can clamp
   // a level the model rejects (e.g. deepseek "max" on the mimo v2.5-pro/v2.6 backends).
-  applyFormat(fmt, body, effectiveCfg, caps, getThinkingLevels(provider, cleanModel), display, cleanModel, isOpenAICompatibleNode(provider));
+  applyFormat(fmt, body, effectiveCfg, caps, supportedLevels, display, cleanModel, isOpenAICompatibleNode(provider));
   return body;
 }

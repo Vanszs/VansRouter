@@ -76,15 +76,14 @@ describe("Codex image usage persistence", () => {
   });
 
   it("persists exact provider-reported input/output tokens", async () => {
-    mocks.handleImageGenerationCore.mockImplementation(async ({ onUsage, onRequestSuccess }) => {
-      await onUsage?.({
+    mocks.handleImageGenerationCore.mockImplementation(async ({ onRequestSuccess }) => {
+      await onRequestSuccess?.({
         prompt_tokens: 321,
         completion_tokens: 654,
         total_tokens: 975,
         cached_tokens: 111,
         reasoning_tokens: 22,
       });
-      await onRequestSuccess?.();
       return { success: true, response: Response.json({ data: [{ b64_json: "image" }] }) };
     });
 
@@ -112,7 +111,7 @@ describe("Codex image usage persistence", () => {
     });
   });
 
-  it("does not persist fabricated usage when upstream usage is absent", async () => {
+  it("persists a successful image request even when upstream usage is absent", async () => {
     mocks.handleImageGenerationCore.mockImplementation(async ({ onRequestSuccess }) => {
       await onRequestSuccess?.();
       return { success: true, response: Response.json({ data: [{ b64_json: "image" }] }) };
@@ -123,6 +122,15 @@ describe("Codex image usage persistence", () => {
       body: JSON.stringify({ model: "cx/gpt-6-sol-image", prompt: "draw a cat" }),
     }));
 
-    expect(mocks.saveRequestUsage).not.toHaveBeenCalled();
+    expect(mocks.saveRequestUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.saveRequestUsage).toHaveBeenCalledWith({
+      provider: "codex",
+      model: "gpt-6-sol-image",
+      connectionId: "connection-a",
+      apiKey: "client-key",
+      endpoint: "/v1/images/generations",
+      tokens: {},
+      status: "success",
+    });
   });
 });

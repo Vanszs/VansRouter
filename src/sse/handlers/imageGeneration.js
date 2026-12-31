@@ -23,30 +23,6 @@ import { saveRequestUsage } from "@/lib/usageDb.js";
 // Providers that don't require credentials (noAuth)
 const NO_AUTH_PROVIDERS = new Set(["sdwebui", "comfyui"]);
 
-function recordImageRequestUsage({ provider, model, connectionId, apiKey, endpoint, usage }) {
-  if (!usage || typeof usage !== "object") return;
-  const promptTokens = usage.prompt_tokens;
-  const completionTokens = usage.completion_tokens;
-  if (!Number.isSafeInteger(promptTokens) || promptTokens < 0 ||
-      !Number.isSafeInteger(completionTokens) || completionTokens < 0) {
-    return;
-  }
-  // Same floor as the canonical writer (chatCore/requestDetail.js): a 0/0
-  // completion is not a billable event, and saveRequestUsage bumps the request
-  // counters unconditionally, so recording it inflates them.
-  if (promptTokens === 0 && completionTokens === 0) return;
-
-  saveRequestUsage({
-    provider,
-    model,
-    connectionId: connectionId || undefined,
-    apiKey: apiKey || undefined,
-    endpoint: endpoint || null,
-    tokens: usage,
-    status: "success",
-  }).catch(() => {});
-}
-
 /**
  * Handle image generation request
  * @param {Request} request
@@ -104,6 +80,12 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
 
   const { provider, model } = modelInfo;
 
+  function recordUsage(tokens = {}, connectionId) {
+    return saveRequestUsage({
+      provider, model, connectionId, apiKey: apiKey || undefined, endpoint, tokens, status: "success",
+    }).catch(() => log.warn("IMAGE", "Failed to save image usage"));
+  }
+
   if (!(await isProviderAllowed(apiKeyInfo, provider))) {
     return errorResponse(HTTP_STATUS.FORBIDDEN, `Provider "${provider}" is not allowed for this API key`);
   }
@@ -123,6 +105,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
       modelInfo: { provider, model },
       credentials: null,
       binaryOutput,
+      onRequestSuccess: recordUsage,
     });
     if (result.success) return result.response;
     return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Image generation failed");
@@ -175,17 +158,8 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
           testStatus: "active"
         });
       },
-      onUsage: (usage) => {
-        recordImageRequestUsage({
-          provider,
-          model,
-          connectionId: credentials.connectionId,
-          apiKey,
-          endpoint,
-          usage,
-        });
-      },
-      onRequestSuccess: async () => {
+      onRequestSuccess: async (tokens) => {
+        await recordUsage(tokens, credentials.connectionId);
         await clearAccountError(credentials.connectionId, credentials, model);
       }
     });
