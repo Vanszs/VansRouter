@@ -256,7 +256,7 @@ describe("Antigravity executor", () => {
   });
 
   // Issue #6: v1internal rejects content entries with empty parts[] (400 on all models)
-  it("strips content entries that end up with empty parts after filtering", () => {
+  it("strips unsigned thought-only turns while keeping signed parts in position", () => {
     const out = new AntigravityExecutor().transformRequest("gemini-3.5-flash-low", {
       request: {
         contents: [
@@ -267,7 +267,11 @@ describe("Antigravity executor", () => {
       },
     }, true, { projectId: "p", connectionId: "c" });
 
-    expect(out.request.contents).toEqual([{ role: "user", parts: [{ text: "prompt" }] }]);
+    expect(out.request.contents).toEqual([
+      { role: "user", parts: [{ text: "prompt" }] },
+      { role: "model", parts: [{ thoughtSignature: "sig" }] },
+      { role: "user", parts: [{ text: "Continue." }] },
+    ]);
     expect(out.request.contents.every(c => c.parts.length > 0)).toBe(true);
   });
 

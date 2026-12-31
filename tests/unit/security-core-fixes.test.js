@@ -752,17 +752,23 @@ describe("P0 #3 & P1 invariants", () => {
     expect(fn).toContain("isComboAllowed(apiKeyInfo, modelStr)");
   });
 
-  it("P1: ClaudeExecutor passes clientTool through chatCore and keeps only thinking/redacted_thinking/tool_use", () => {
+  it("P1: ClaudeExecutor passes clientTool through chatCore and observes bounded thinking via TransformStream", () => {
     const chatCore = read("open-sse/handlers/chatCore.js");
-    const execCalls = chatCore.match(/executor\.execute\(\{[^}]+\}\)/g) || [];
+    const execCalls = chatCore.match(/executor\.execute\(\{[^\n]+\}\)/g) || [];
     expect(execCalls.length).toBeGreaterThanOrEqual(3);
     for (const call of execCalls) {
       expect(call).toContain("clientTool");
     }
     const claudeExec = read("open-sse/executors/claude.js");
-    expect(claudeExec).toContain("CAPTURED_BLOCK_TYPES");
-    expect(claudeExec).toContain("MAX_CAPTURE_BYTES");
-    expect(claudeExec).toContain("addEventListener(\"abort\"");
+    expect(claudeExec).toContain("captureClaudeThinking");
+    const claudeStore = read("open-sse/services/claudeThinkingStore.js");
+    expect(claudeStore).toContain("MAX_THINKING_ITEMS");
+    expect(claudeStore).toContain("observeThinking");
+    const sigStore = read("open-sse/services/thoughtSignatureStore.js");
+    expect(sigStore).toContain("MAX_FRAME_CHARS");
+    expect(sigStore).toContain("MAX_STREAM_CHARS");
+    expect(sigStore).toContain("pipeThrough(new TransformStream(");
+    expect(sigStore).not.toContain(".tee(");
   });
 
   it("P0/P1: ssrfGuard strips sensitive headers cross-origin and rewrites POST to GET on 301/302/303", async () => {

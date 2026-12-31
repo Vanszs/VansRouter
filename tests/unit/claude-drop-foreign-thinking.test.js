@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeClaudePassthrough } from "../../open-sse/translator/formats/claude.js";
+import { normalizeClaudePassthrough, addDefaultThinking } from "../../open-sse/translator/formats/claude.js";
 import { DEFAULT_THINKING_CLAUDE_SIGNATURE } from "../../open-sse/config/defaultThinkingSignature.js";
 
 function makeValidClaudeSignature() {
@@ -61,10 +61,15 @@ describe("normalizeClaudePassthrough — drop foreign thinking signatures (cd557
             { type: "thinking", thinking: "foreign", signature: makeForeignSignature() },
             { type: "tool_use", id: "t1", name: "x", input: {} }
           ]
+        },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }]
         }
       ]
     };
-    normalizeClaudePassthrough(body);
+    normalizeClaudePassthrough(body, "claude-opus-4-6", "claude");
+    addDefaultThinking(body, "claude");
     const content = body.messages[0].content;
     expect(content[0].type).toBe("thinking");
     expect(content[0].thinking).toBe(".");
@@ -80,6 +85,10 @@ describe("normalizeClaudePassthrough — drop foreign thinking signatures (cd557
             { type: "thinking", thinking: "foreign", signature: makeForeignSignature() },
             { type: "tool_use", id: "t1", name: "x", input: {} }
           ]
+        },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }]
         }
       ]
     };

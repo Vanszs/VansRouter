@@ -1,4 +1,5 @@
 import { getAdapter } from "../driver.js";
+import { redactReasoning } from "../../../../open-sse/utils/requestLogger.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 
 const DEFAULT_MAX_RECORDS = 200;
@@ -90,12 +91,17 @@ export function truncateField(obj, maxSize) {
     Number.isFinite(maxSize) && maxSize > 0 ? maxSize : DEFAULT_MAX_JSON_SIZE,
     HARD_MAX_JSON_SIZE
   );
-  const str = JSON.stringify(obj || {});
+  let redacted = false;
+  const str = JSON.stringify(obj || {}, function (key, value) {
+    const safe = redactReasoning.call(this, key, value);
+    if (safe !== value) redacted = true;
+    return safe;
+  });
   const bytes = Buffer.byteLength(str, "utf8");
   if (bytes > cap) {
     return { _truncated: true, _originalSize: bytes, _preview: str.substring(0, 200) };
   }
-  return obj || {};
+  return redacted ? JSON.parse(str) : obj || {};
 }
 
 async function flushToDatabase() {

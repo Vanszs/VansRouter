@@ -3,7 +3,7 @@ import { detectFormat, getTargetFormat, resolveTransport } from "../services/pro
 import { translateRequest } from "../translator/index.js";
 import { AntigravityInlineDataError } from "../translator/errors.js";
 import { FORMATS } from "../translator/formats.js";
-import { normalizeClaudePassthrough, anchorClaudeCache } from "../translator/formats/claude.js";
+import { normalizeClaudePassthrough, anchorClaudeCache, addDefaultThinking } from "../translator/formats/claude.js";
 import { COLORS } from "../utils/stream.js";
 import { createStreamController } from "../utils/streamHandler.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
@@ -43,6 +43,11 @@ import { stripUnsupportedModalities } from "../translator/concerns/modality.js";
 import { prefetchRemoteImages } from "../translator/concerns/prefetch.js";
 import { defaultClaudeToolType, shouldDefaultClaudeToolType } from "../translator/concerns/toolCall.js";
 import { markPoolUnfit, earliestPoolUnfitUntil } from "../services/proxyPoolFitness.js";
+import { captureReasoning, prepareReasoningInput } from "../services/codexThinkingStore.js";
+import {
+  captureSignedTurns, cleanChatMessage, completeImportedToolHistory, isolateThinkingBlocks, prepareSignedTurns, reasoningScope,
+} from "../services/thoughtSignatureStore.js";
+import { captureClaudeThinking, prepareClaudeTurns } from "../services/claudeThinkingStore.js";
 
 const MAX_POOL_RETRIES = 2;
 const TOOL_PROTOCOL_PROMPT_PROVIDERS = new Set(["kimchi", "nvidia"]);
@@ -123,17 +128,11 @@ export function applyLoopGuard(translatedBody, finalFormat, provider, model, log
  * (observed with multi-turn Codex sessions via OpenAI-compatible nodes).
  */
 export function stripContinuityFields(body) {
-  if (!body || !Array.isArray(body.messages)) return body;
-  for (const msg of body.messages) {
-    if (msg && typeof msg === "object") {
-      delete msg.encrypted_content;
-      delete msg.reasoning_encrypted_content;
-    }
-  }
+  if (Array.isArray(body?.messages)) body.messages = body.messages.map(cleanChatMessage);
   return body;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, apiKeyInfo = null, apiKeyName = null, ccFilterNaming, rtkEnabled, clientBodyBytes, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs = 3000, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, customPromptPairs, reaAllowEnabled, pxpipeEnabled = false, pxpipeMinChars = 1000, pxpipeTimeoutMs = 10000, pxpipeTransform = "png", onPxpipeEvent = null, sourceFormatOverride, providerThinking, clientSignal, loopGuardEnabled = true, systemPrompt = null, clientModelId = null, resolveProxyConfig = null, providerOverrides = null }) {
+export async function handleChatCore({ body, modelInfo, credentials, accountChanged = false, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, apiKeyInfo = null, apiKeyName = null, ccFilterNaming, rtkEnabled, clientBodyBytes, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs = 3000, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, customPromptPairs, reaAllowEnabled, pxpipeEnabled = false, pxpipeMinChars = 1000, pxpipeTimeoutMs = 10000, pxpipeTransform = "png", onPxpipeEvent = null, sourceFormatOverride, providerThinking, clientSignal, loopGuardEnabled = true, systemPrompt = null, clientModelId = null, resolveProxyConfig = null, providerOverrides = null }) {
   const { provider, model, accountCount = 0 } = modelInfo;
   const requestStartTime = Date.now();
 
@@ -268,16 +267,20 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     } catch (e) { log?.warn?.("MODALITY", `image prefetch failed: ${e.message}`); }
   }
 
+  const reasoning = reasoningScope({ provider, model: stripThinkingSuffix(upstreamModel), connectionId, credentials,
+    headers: clientRawRequest?.headers, body, apiKey, sourceFormat, targetFormat, accountChanged });
+  const claudeBinding = reasoning.policy.adapter === "claude" && reasoning.capture ? reasoning : null;
+  body = isolateThinkingBlocks(body, reasoning);
   let translatedBody;
   let toolNameMap;
   if (passthrough) {
     log?.debug?.("PASSTHROUGH", `${clientTool} → ${provider} | native lossless`);
     translatedBody = { ...body, model: stripThinkingSuffix(upstreamModel) };
     // Normalize newer Cowork/CC beta shapes (adaptive thinking, mid-conversation system) the API rejects
-    if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, stripThinkingSuffix(upstreamModel), provider);
+    if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, stripThinkingSuffix(upstreamModel), provider, claudeBinding);
   } else {
     try {
-      translatedBody = translateRequest(sourceFormat, targetFormat, upstreamModel, body, upstreamStream, credentials, provider, reqLogger, stripList, connectionId, clientTool);
+      translatedBody = translateRequest(sourceFormat, targetFormat, upstreamModel, body, upstreamStream, credentials, provider, reqLogger, stripList, connectionId, clientTool, claudeBinding);
     } catch (error) {
       if (error instanceof AntigravityInlineDataError) return createErrorResult(HTTP_STATUS.BAD_REQUEST, error.message);
       throw error;
@@ -453,6 +456,18 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   if (passthrough && (clientTool === "claude" || targetFormat === FORMATS.CLAUDE)) anchorClaudeCache(translatedBody);
+
+  // Restore after prompt and tool transforms so changed history cannot match an old turn.
+  if (!reasoning.codex && reasoning.policy.adapter === "responses" && Array.isArray(translatedBody.input)) {
+    translatedBody = { ...translatedBody, input: prepareReasoningInput(translatedBody.input, reasoning, translatedBody) };
+  } else if (claudeBinding) {
+    prepareClaudeTurns(translatedBody, claudeBinding);
+  } else if (!isImageGenModel) {
+    prepareSignedTurns(translatedBody, reasoning);
+    completeImportedToolHistory(translatedBody, reasoning);
+  }
+  if (targetFormat === FORMATS.CLAUDE) addDefaultThinking(translatedBody, provider, reasoning.policy);
+
   const executor = getExecutor(provider);
   const pending = trackPendingRequest(model, provider, connectionId, true);
   const trackDone = (failed = false) => pending?.finish(failed);
@@ -607,7 +622,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const executeWithPoolFallback = async (attempt = 0) => {
     let result;
     try {
-      result = await executor.execute({ model, body: translatedBody, stream: upstreamStream, clientRequestedStreaming, credentials, signal: streamController.signal, log, proxyOptions, accountCount, clientTool });
+      result = await executor.execute({ model, body: translatedBody, stream: upstreamStream, clientRequestedStreaming, credentials, ...(reasoning?.codex && { reasoningScope: reasoning }), ...(claudeBinding && { claudeBinding }), signal: streamController.signal, log, proxyOptions, accountCount, clientTool });
     } catch (error) {
       const errorMaxRetries = Number.isFinite(error?.poolScoped?.maxRetries)
         ? error.poolScoped.maxRetries
@@ -722,7 +737,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
           try { await onCredentialsRefreshed(newCredentials); } catch (e) { log?.warn?.("TOKEN", `onCredentialsRefreshed failed: ${e.message}`); }
         }
         try {
-          const retryResult = await executor.execute({ model, body: translatedBody, stream: upstreamStream, clientRequestedStreaming, credentials, signal: streamController.signal, log, proxyOptions, accountCount, clientTool });
+          const retryResult = await executor.execute({ model, body: translatedBody, stream: upstreamStream, clientRequestedStreaming, credentials, ...(reasoning?.codex && { reasoningScope: reasoning }), ...(claudeBinding && { claudeBinding }), signal: streamController.signal, log, proxyOptions, accountCount, clientTool });
           if (retryResult.response.ok) {
             providerResponse = retryResult.response;
             providerUrl = retryResult.url;
@@ -769,6 +784,13 @@ const { isContentFilter } = checkFallbackError(statusCode, message);
     return createErrorResult(statusCode, errMsg, resetsAtMs, isContentFilter, upstreamResponseHeaders(providerResponse.headers));
   }
 
+  // Claude OAuth and Codex observe their own responses after handling provider-specific retries.
+  if ((reasoning.capture || reasoning.trackIssuer) && !reasoning.policy.captureInExecutor && providerResponseFormat === targetFormat) {
+    if (reasoning.policy.adapter === "responses") providerResponse = captureReasoning(providerResponse, reasoning);
+    else if (claudeBinding) providerResponse = captureClaudeThinking(providerResponse, claudeBinding);
+    else providerResponse = captureSignedTurns(providerResponse, reasoning);
+  }
+
   const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, apiKeyInfo, apiKeyName, clientRawRequest, onRequestSuccess, clientModelId, pxpipe: pxpipeSummary };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   pending?.touch();
@@ -801,7 +823,7 @@ const { isContentFilter } = checkFallbackError(statusCode, message);
       log?.warn?.("RETRY", `clinepass returned empty content, retrying once after 2s`);
       await new Promise(r => setTimeout(r, 2000));
       try {
-        const retry = await executor.execute({ model, body: translatedBody, stream: false, credentials, signal: streamController.signal, log, proxyOptions, clientTool });
+        const retry = await executor.execute({ model, body: translatedBody, stream: false, credentials, ...(reasoning?.codex && { reasoningScope: reasoning }), ...(claudeBinding && { claudeBinding }), signal: streamController.signal, log, proxyOptions, clientTool });
         if (retry?.response?.ok) {
           providerResponse = retry.response;
           result = await handleNonStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat || targetFormat, reqLogger, toolNameMap, trackDone, appendLog });
