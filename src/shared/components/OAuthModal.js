@@ -80,6 +80,9 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     if (!authData) return;
     const flowId = flowIdRef.current;
     try {
+      if (provider === "antigravity" && (!state || state !== authData.state)) {
+        throw new Error("This callback does not match the current Antigravity sign-in. Start sign-in again.");
+      }
       const res = await fetch(`/api/oauth/${provider}/exchange`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -462,6 +465,8 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (callbackProcessedRef.current || callbackProcessingRef.current) return;
 
       const { code, state, error: callbackError, errorDescription } = data;
+      // A different sign-in can publish on the same browser channel.
+      if (provider === "antigravity" && (!state || state !== authData.state)) return;
       if (state !== authData.state) return;
 
       if (callbackError) {
@@ -542,7 +547,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       window.removeEventListener("storage", handleStorage);
       if (channel) channel.close();
     };
-  }, [authData, exchangeTokens]);
+  }, [authData, exchangeTokens, provider]);
 
   // Handle manual URL input
   const handleManualSubmit = async () => {
