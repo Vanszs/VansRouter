@@ -20,6 +20,8 @@ export default {
   },
   models: [
     { id: "MiniMax-M2.7", name: "MiniMax-M2.7" },
+    { id: "MiniMax-M3.1-Flash", name: "MiniMax M3.1 Flash", contextLength: 1048576 },
+    { id: "GLM-5.3", name: "GLM 5.3", contextLength: 1048576 },
     { id: "DeepSeek-V3.2", name: "DeepSeek-V3.2" },
     { id: "Llama-4-Maverick-17B-128E-Instruct", name: "Llama-4-Maverick-17B-128E-Instruct" },
     { id: "Meta-Llama-3.3-70B-Instruct", name: "Meta-Llama-3.3-70B-Instruct" },

@@ -28,11 +28,11 @@ describe("CodeBuddy international registry parity", () => {
     expect(cnIds).toContain("glm-5.3");
     expect(cnIds).toContain("hy4-preview");
     expect(cnIds).toContain("kimi-k3-1");
-    // INTL still publishes the older catalogue (minus retired glm-5.0 / glm-4.7).
+    // INTL shares the unified CODEBUDDY_MODELS_SNAPSHOT (minus retired glm-5.0 / glm-4.7).
     expect(intlIds).not.toContain("glm-5.0");
     expect(intlIds).not.toContain("glm-4.7");
     expect(intlIds).toContain("hy3-preview");
-    expect(intlIds).not.toContain("glm-5.3");
+    expect(intlIds).toContain("glm-5.3");
     // The DeepSeek entries are common to both.
     for (const id of ["deepseek-v4-pro", "deepseek-v4.1-flash"]) {
       expect(cnIds, id).toContain(id);
@@ -44,6 +44,10 @@ describe("CodeBuddy international registry parity", () => {
     const intl = REGISTRY.find((entry) => entry.id === "codebuddy-intl");
     for (const { id } of intl.models) {
       const capabilities = getCapabilitiesForModel("codebuddy-intl", id);
+      if (id === "hunyuan-chat") {
+        expect(capabilities.reasoning, id).toBe(false);
+        continue;
+      }
       expect(capabilities.reasoning, id).toBe(true);
       expect(capabilities.thinkingFormat, id).toBeDefined();
     }
@@ -57,6 +61,6 @@ describe("CodeBuddy international registry parity", () => {
       contextWindow: 1000000,
       maxOutput: 128000,
     });
-    expect(getThinkingLevels("codebuddy-intl", "deepseek-v4.1-flash")).toEqual(["low", "high", "xhigh"]);
+    expect(getThinkingLevels("codebuddy-intl", "deepseek-v4.1-flash")).toEqual(["low", "high", "max"]);
   });
 });

@@ -20,6 +20,13 @@ const PROTECTED = {
     serviceKinds: ["llm", "embedding"],
     modelIds: [
       "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "qwen/qwen4-35b-a3b",
+      "stepfun-ai/step-5-preview",
+      "thinkingmachines/inkling-2-mini",
+      "thinkingmachines/inkling-2-small",
+      "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "moonshotai/kimi-k3.1-pro",
+      "z-ai/glm-5.3-flash",
       "nvidia/nemotron-3.5-bolt-e4b",
       "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
       "nvidia/nemotron-3-ultra-550b-a55b",
@@ -134,6 +141,8 @@ const PROTECTED = {
     authType: "apikey",
     modelIds: [
       "MiniMax-M2.7",
+      "MiniMax-M3.1-Flash",
+      "GLM-5.3",
       "DeepSeek-V3.2",
       "Llama-4-Maverick-17B-128E-Instruct",
       "Meta-Llama-3.3-70B-Instruct",

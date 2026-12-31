@@ -6,10 +6,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The per-provider route reads the connection row; stub it so no DB is touched.
-const mocks = vi.hoisted(() => ({ getProviderConnectionById: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getProviderConnectionById: vi.fn(), getProviderConnections: vi.fn() }));
 
 vi.mock("@/models", () => ({
   getProviderConnectionById: mocks.getProviderConnectionById,
+}));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({
+  getProviderConnections: mocks.getProviderConnections,
+  listCatalogProviders: async () => [],
+  readProviderCatalogs: async () => new Map(),
+  saveProviderCatalog: async () => true,
 }));
 
 vi.mock("next/server", () => ({
@@ -125,11 +131,13 @@ describe("GET /api/providers/[id]/models for cline", () => {
       json: async () => catalogueFixture,
     });
     vi.stubGlobal("fetch", fetchMock);
+    delete globalThis.__routerCatalogPool;
     mocks.getProviderConnectionById.mockResolvedValue({
       id: "conn-cline",
       provider: "cline",
       accessToken: "oauth-token-not-used",
     });
+    mocks.getProviderConnections.mockImplementation(async () => [await mocks.getProviderConnectionById()]);
   });
 
   it("serves the live catalogue without needing the connection token", async () => {

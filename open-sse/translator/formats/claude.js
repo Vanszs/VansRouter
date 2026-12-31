@@ -295,7 +295,7 @@ export function addDefaultThinking(body, provider, policy = claudeReplayPolicy(p
 // 1. thinking.type "adaptive" → unsupported on Haiku
 // 2. output_config.effort → unsupported on Haiku
 // 3. role "system" messages (mid-conversation-system beta) → only top-level system is allowed
-const MID_CONVERSATION_SYSTEM_MODEL = /^claude-(opus|fable|sonnet-5-5|haiku-5-5)/;
+const MID_CONVERSATION_SYSTEM_MODEL = /^claude-(opus|fable|sonnet-5-[56]|haiku-5-5)/;
 
 // Newer Claude models accept role:"system" turns behind the
 // mid-conversation-system beta. Keeping them preserves operator-level
@@ -475,8 +475,9 @@ function markFinalToolResults(body) {
 // - Apply cloaking (billing header + fake user ID) for OAuth tokens
 export function prepareClaudeRequest(body, provider = null, apiKey = null, connectionId = null, rawHeaders = null, sessionId = null, binding = null) {
   // quirk: MiniMax's Claude-compatible endpoint rejects Anthropic's output_config (400 invalid params)
-  // Older MiniMax models reject output_config, while M4 accepts output_config.effort.
-  if (PROVIDERS[provider]?.quirks?.dropOutputConfig && body.model !== "MiniMax-M4") {
+  // Older MiniMax models reject output_config, while models with thinkingEffortSupported (e.g. M4) accept output_config.effort.
+  const modelCaps = getCapabilitiesForModel(provider, body.model);
+  if (PROVIDERS[provider]?.quirks?.dropOutputConfig && !modelCaps.thinkingEffortSupported && body.model !== "MiniMax-M4") {
     delete body.output_config;
   }
 
@@ -492,7 +493,6 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   // Models whose API rejects thinking "disabled" and forced tool use with a 400
   // (Sonnet 5.5). Runs on every Claude-bound body, so OpenAI clients, native
   // passthrough and the provider-level "off" override are all covered.
-  const modelCaps = getCapabilitiesForModel(provider, body.model);
   if (modelCaps.thinkingOffType && body.thinking?.type === "disabled") {
     body.thinking = { type: modelCaps.thinkingOffType };
     // between_tools only accepts effort up to high.

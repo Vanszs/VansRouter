@@ -1,5 +1,7 @@
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
 import { resolveMiniMaxModels } from "open-sse/services/minimaxModels.js";
+import { resolveCodeBuddyModels } from "open-sse/services/codebuddyModels.js";
+import { installCodeBuddyMetadataSource } from "open-sse/providers/codebuddyMetadataOverride.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS, getModelKind } from "@/shared/constants/models";
 import {
@@ -20,6 +22,8 @@ import {
   saveCachedProviderModels,
 } from "@/lib/localDb";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
+import { readProviderCatalogs } from "@/lib/db/repos/connectionsRepo.js";
+import { activeCatalogProviders, catalogModelsByProvider, selectCatalogAccount, supportsLiveCatalog } from "@/shared/utils/selectableModels";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
 import { resolveQoderModels } from "open-sse/services/qoderModels.js";
 import { resolveCopilotModels } from "open-sse/services/copilotModels.js";
@@ -52,7 +56,23 @@ const MODEL_TYPE_TO_KIND = {
   systemone: "systemone",
 };
 
+const codeBuddyLiveResolver = (providerId) => async (conn) => {
+  installCodeBuddyMetadataSource();
+  const result = await resolveCodeBuddyModels(conn, providerId, {
+    log: console,
+    onCredentialsRefreshed: async (refreshed) => {
+      await updateProviderCredentials(conn.id, {
+        ...refreshed,
+        existingProviderSpecificData: conn.providerSpecificData || {},
+      });
+    },
+  });
+  return result?.models?.length ? { models: result.models } : null;
+};
+
 const LIVE_MODEL_RESOLVERS = {
+  "codebuddy-cn": codeBuddyLiveResolver("codebuddy-cn"),
+  "codebuddy-intl": codeBuddyLiveResolver("codebuddy-intl"),
   minimax: (conn) => resolveMiniMaxModels(conn, fetch, "minimax"),
   "minimax-cn": (conn) => resolveMiniMaxModels(conn, fetch, "minimax-cn"),
   // CommandCode's catalog is public and account-independent; the connection only
@@ -550,12 +570,27 @@ async function buildAllModelEntries(kindFilter, combos, customModels, modelAlias
       entries.push({ id: `${providerAlias}/${modelId}`, object: "model", owned_by: providerAlias });
     }
   } else {
+    let savedModels = {};
+    try {
+      const catalogs = await readProviderCatalogs(activeCatalogProviders(allConnections));
+      for (const entry of catalogs.values()) {
+        if (entry.routable?.length) {
+          const visible = new Set(entry.models.map((m) => m.id));
+          for (const id of entry.routable) {
+            if (!visible.has(id)) entry.models.push({ id });
+          }
+        }
+      }
+      savedModels = catalogModelsByProvider(catalogs);
+    } catch (error) {
+      console.warn("[models] Failed to load saved catalogs", error.name);
+    }
     const activeProviders = [...activeConnectionByProvider.entries()].filter(([providerId]) =>
       providerMatchesKinds(providerId, kindFilter)
     );
     const connResults = await Promise.allSettled(
       activeProviders.map(([providerId, conn]) =>
-        buildConnectedProviderIds(providerId, conn, kindFilter, customModels, modelAliases, isDisabled, skipDynamicFetch, allConnections)
+        buildConnectedProviderIds(providerId, conn, kindFilter, customModels, modelAliases, isDisabled, skipDynamicFetch, allConnections, savedModels)
       )
     );
     for (const res of connResults) {
@@ -586,7 +621,7 @@ async function buildAllModelEntries(kindFilter, combos, customModels, modelAlias
   return entries;
 }
 
-async function buildConnectedProviderIds(providerId, conn, kindFilter, customModels, modelAliases, isDisabled, skipDynamicFetch = false, allConnections = []) {
+async function buildConnectedProviderIds(providerId, conn, kindFilter, customModels, modelAliases, isDisabled, skipDynamicFetch = false, allConnections = [], savedModels = {}) {
   const entries = [];
   const staticAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
   const outputAlias = (
@@ -613,7 +648,10 @@ async function buildConnectedProviderIds(providerId, conn, kindFilter, customMod
     : providerModels.map((m) => m.id);
 
   if (isCompatibleProvider && rawModelIds.length === 0 && !UPSTREAM_CONNECTION_RE.test(providerId) && !skipDynamicFetch) {
-    rawModelIds = await fetchCompatibleModelIds(conn);
+    const account = selectCatalogAccount(allConnections.filter((c) =>
+      c.provider === providerId && c.apiKey && c.providerSpecificData?.baseUrl
+    )) || conn;
+    rawModelIds = await fetchCompatibleModelIds(account);
   }
 
   const providerInfo = AI_PROVIDERS[providerId];
@@ -631,26 +669,29 @@ async function buildConnectedProviderIds(providerId, conn, kindFilter, customMod
     rawModelIds = Array.from(new Set([...rawModelIds, ...fetcherIds]));
   }
 
-  const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
-  let liveCapabilitiesById = new Map();
+  // The scheduler owns initial discovery and retries for active accounts.
+  const scheduled = globalThis.__routerModelSync && supportsLiveCatalog(conn);
+  const liveResolver = scheduled ? null : LIVE_MODEL_RESOLVERS[providerId];
+  const saved = savedModels[providerId];
+  let liveById = new Map();
   let liveKind = null;
-  if (liveResolver && !hasExplicitEnabledModels && !skipDynamicFetch) {
+  if ((saved?.length || liveResolver) && !hasExplicitEnabledModels && !skipDynamicFetch) {
     try {
-      const live = await liveResolver(conn);
+      const live = saved?.length ? { models: saved } : await liveResolver(conn);
       if (live?.models?.length) {
         const liveIds = live.models
           .map((m) => m.id)
           .filter((id) => typeof id === "string" && id.trim() !== "");
         rawModelIds = Array.from(new Set([...rawModelIds, ...liveIds]));
-        for (const m of live.models) {
-          if (m.id && m.capabilities) liveCapabilitiesById.set(m.id, m.capabilities);
-        }
+        liveById = new Map(live.models.filter((m) => m?.id).map((m) => [m.id, m]));
         liveKind = live.kind || null;
-        _liveModelsCache.set(`${providerId}:${conn.id}`, {
-          models: live.models,
-          kind: liveKind,
-          expiresAt: Date.now() + LIVE_MODELS_CACHE_TTL_MS,
-        });
+        if (!saved?.length) {
+          _liveModelsCache.set(`${providerId}:${conn.id}`, {
+            models: live.models,
+            kind: liveKind,
+            expiresAt: Date.now() + LIVE_MODELS_CACHE_TTL_MS,
+          });
+        }
       }
     } catch (err) {
       console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
@@ -660,9 +701,7 @@ async function buildConnectedProviderIds(providerId, conn, kindFilter, customMod
           ...rawModelIds,
           ...cachedLive.models.map((m) => m.id).filter((id) => typeof id === "string" && id.trim() !== ""),
         ]));
-        for (const m of cachedLive.models) {
-          if (m.id && m.capabilities) liveCapabilitiesById.set(m.id, m.capabilities);
-        }
+        liveById = new Map(cachedLive.models.filter((m) => m?.id).map((m) => [m.id, m]));
         liveKind = cachedLive.kind;
       }
     }
@@ -718,10 +757,20 @@ async function buildConnectedProviderIds(providerId, conn, kindFilter, customMod
       owned_by: outputAlias,
     };
 
-    const caps = liveCapabilitiesById.get(modelId)
+    const liveModel = liveById.get(modelId);
+    const liveCaps = Array.isArray(liveModel?.capabilities) ? null : liveModel?.capabilities;
+    const baseCaps = liveCaps
       || capabilitiesFromServiceKind(customKind || liveKind)
       || (kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, outputAlias) : null);
-    if (caps) entry.capabilities = caps;
+    if (baseCaps) {
+      entry.capabilities = liveModel && kind === LLM_KIND ? {
+        ...baseCaps,
+        ...(Number.isFinite(liveModel.contextLength) && { contextWindow: liveModel.contextLength }),
+        ...(Number.isFinite(liveModel.maxOutputTokens) && { maxOutput: liveModel.maxOutputTokens }),
+        ...(typeof liveModel.isVL === "boolean" && { vision: liveModel.isVL }),
+        ...(typeof liveModel.isReasoning === "boolean" && { reasoning: liveModel.isReasoning }),
+      } : baseCaps;
+    }
 
     entries.push(entry);
   }

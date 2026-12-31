@@ -28,14 +28,14 @@ async function fetchModels(url, headers, fetchImpl) {
   }
 }
 
-export async function resolveMiniMaxModels(connection, fetchImpl = fetch, provider = "minimax") {
+export async function resolveMiniMaxModels(connection, fetchImpl = fetch, provider = "minimax", forceRefresh = false) {
   const key = connection?.apiKey;
   if (!key) return null;
   const target = MINIMAX_ORIGINS[provider] || MINIMAX_ORIGINS.minimax;
   const fingerprint = `${provider}:${createHash("sha256").update(key).digest("hex")}`;
   const previous = cache.get(fingerprint);
   if (previous?.pending) return previous.pending;
-  if (previous?.expiresAt > Date.now()) return previous.result;
+  if (!forceRefresh && previous?.expiresAt > Date.now()) return previous.result;
 
   const pending = (async () => {
     const [openai, anthropic] = await Promise.all([
@@ -67,7 +67,7 @@ export async function resolveMiniMaxModels(connection, fetchImpl = fetch, provid
       lists,
       expiresAt: Date.now() + (openai && anthropic ? TTL_MS : 30_000),
     });
-    return result;
+    return forceRefresh && !openai && !anthropic ? null : result;
   })();
   if (cache.size >= MAX_ACCOUNTS && !previous) cache.delete(cache.keys().next().value);
   cache.set(fingerprint, { pending });

@@ -7,10 +7,16 @@
 // PERMISSION_DENIED). The catalogue's placeholder slots must stay hidden.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ getProviderConnectionById: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getProviderConnectionById: vi.fn(), getProviderConnections: vi.fn() }));
 
 vi.mock("@/models", () => ({
   getProviderConnectionById: mocks.getProviderConnectionById,
+}));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({
+  getProviderConnections: mocks.getProviderConnections,
+  listCatalogProviders: async () => [],
+  readProviderCatalogs: async () => new Map(),
+  saveProviderCatalog: async () => true,
 }));
 
 vi.mock("next/server", () => ({
@@ -77,6 +83,7 @@ describe("GET /api/providers/[id]/models for antigravity", () => {
       json: async () => catalogueFixture,
     });
     vi.stubGlobal("fetch", fetchMock);
+    delete globalThis.__routerCatalogPool;
     mocks.getProviderConnectionById.mockResolvedValue({
       id: "conn-ag",
       provider: "antigravity",
@@ -84,6 +91,7 @@ describe("GET /api/providers/[id]/models for antigravity", () => {
       refreshToken: "antigravity-refresh-token",
       projectId: "project-123",
     });
+    mocks.getProviderConnections.mockImplementation(async () => [await mocks.getProviderConnectionById()]);
   });
 
   it("returns the live catalogue without the internal and placeholder slots", async () => {

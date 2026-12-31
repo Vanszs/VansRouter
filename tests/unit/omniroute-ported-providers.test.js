@@ -41,6 +41,8 @@ describe("SambaNova compatibility metadata", () => {
     expect(sambanova.uiAlias).toBe("samba");
     expect(sambanova.models.map((model) => model.id)).toEqual([
       "MiniMax-M2.7",
+      "MiniMax-M3.1-Flash",
+      "GLM-5.3",
       "DeepSeek-V3.2",
       "Llama-4-Maverick-17B-128E-Instruct",
       "Meta-Llama-3.3-70B-Instruct",
