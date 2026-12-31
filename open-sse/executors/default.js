@@ -6,7 +6,7 @@ import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION } from "../config/a
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
 import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
-import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
+import { getGeminiLongDecodeHops, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
 import { getCachedClaudeHeaders } from "../utils/claudeHeaderCache.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
@@ -112,10 +112,13 @@ export class DefaultExecutor extends BaseExecutor {
     while (true) {
       const result = await super.execute(args);
       attempt++;
-      if (this.config.format === "gemini" && result?.response?.ok && wantsGeminiLongDecode(this.provider, args.model, result.transformedBody?.generationConfig)) {
-        const nextHop = async (continuationToken) =>
-          (await super.execute({ ...args, body: { ...args.body, continuationToken } })).response;
-        return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log });
+      if (this.config.format === "gemini" && result?.response?.ok) {
+        const maxHops = getGeminiLongDecodeHops(this.provider, args.model, result.transformedBody?.generationConfig, args.stream);
+        if (maxHops) {
+          const nextHop = async (continuationToken) =>
+            (await super.execute({ ...args, body: { ...args.body, continuationToken } })).response;
+          return withGeminiLongDecode(result, { stream: args.stream, maxHops, nextHop, signal: args.signal, log: args.log });
+        }
       }
       if (attempt >= maxAttempts) return result;
       // Streams bypass body peeking: buffering up to 8KB here delays TTFT.

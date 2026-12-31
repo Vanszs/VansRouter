@@ -65,12 +65,13 @@ afterEach(() => {
 // Imports must be dynamic so DATA_DIR is set before the DB layer loads.
 const originalDataDir = process.env.DATA_DIR;
 let GET;
+let POST;
 let createProviderConnection;
 
 beforeAll(async () => {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "9router-commandcode-live-"));
   vi.resetModules();
-  ({ GET } = await import("@/app/api/providers/[id]/models/route.js"));
+  ({ GET, POST } = await import("@/app/api/providers/[id]/models/route.js"));
   ({ createProviderConnection } = await import("@/models/index.js"));
 });
 
@@ -98,6 +99,11 @@ async function seedCommandCode(n) {
 async function getModels(connectionId) {
   const req = new Request(`http://localhost/api/providers/${connectionId}/models`);
   return GET(req, { params: Promise.resolve({ id: connectionId }) });
+}
+
+async function refreshModels(connectionId) {
+  const req = new Request(`http://localhost/api/providers/${connectionId}/models`, { method: "POST" });
+  return POST(req, { params: Promise.resolve({ id: connectionId }) });
 }
 
 describe("CommandCode catalog — live models reach the dashboard", () => {
@@ -134,7 +140,7 @@ describe("CommandCode catalog — live models reach the dashboard", () => {
 
   it("identifies as the CommandCode CLI and never leaks the connection key", async () => {
     const conn = await seedCommandCode("m3");
-    const res = await getModels(conn.id);
+    const res = await refreshModels(conn.id);
     const data = await res.json();
 
     expect(stub.calls).toHaveLength(1);
@@ -151,11 +157,11 @@ describe("CommandCode catalog — failure handling", () => {
   it("surfaces the upstream status instead of crashing", async () => {
     stub.mode = "error";
     const conn = await seedCommandCode("e1");
-    const res = await getModels(conn.id);
-    // The resolver falls back to the static catalog rather than failing the request.
+    const res = await refreshModels(conn.id);
+    // The resolver falls back to the static or last saved catalog rather than failing the request.
     expect(res.status).toBe(200);
     const data = await res.json();
-    expect(data.warning).toMatch(/no live models/i);
+    expect(data.warning).toMatch(/no live models|could not sync/i);
     expect(data.models.length).toBeGreaterThan(0);
   });
 

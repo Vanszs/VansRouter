@@ -280,9 +280,8 @@ describe("P1: opencode registry, qoder-cn usage, vertex SA refresh, authQuery en
   });
 
   it("models route encodes authQuery and preserves existing query strings", () => {
-    const src = fs.readFileSync("src/app/api/providers/[id]/models/route.js", "utf8");
-    expect(src).toContain('url.includes("?") ? "&" : "?"');
-    expect(src).toContain("encodeURIComponent(token)");
+    const src = fs.readFileSync("src/lib/modelCatalog/discovery.js", "utf8");
+    expect(src).toContain("target.searchParams.set(config.authQuery, token)");
     expect(src).toContain("clinepass:");
     expect(src).toContain("zed:");
   });

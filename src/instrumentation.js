@@ -20,8 +20,15 @@ export async function register() {
     const { installCustomCapsSource } = await import("open-sse/providers/customCapsOverride.js");
     await installCustomCapsSource();
 
-    const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync");
+    // Server-only: live CodeBuddy model metadata from /v3/config overlays the
+    // static capabilities/levels tables; restored when its catalog loads.
+    const { installCodeBuddyMetadataSource } =
+      await import("open-sse/providers/codebuddyMetadataOverride.js");
+    installCodeBuddyMetadataSource();
+
+    const { startModelCatalogSync, startProviderModelSync } = await import("@/lib/modelCatalog/sync");
     startModelCatalogSync();
+    startProviderModelSync();
   }
 
   // Skip in development: `next dev` bundles instrumentation with webpack and

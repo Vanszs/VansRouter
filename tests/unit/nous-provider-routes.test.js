@@ -29,6 +29,12 @@ vi.mock("@/models", () => ({
   getProviderNodeById: vi.fn(),
   getProviderConnectionById: mocks.getProviderConnectionByIdFromModels,
 }));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({
+  getProviderConnections: async () => [await mocks.getProviderConnectionByIdFromModels()],
+  listCatalogProviders: async () => [],
+  readProviderCatalogs: async () => new Map(),
+  saveProviderCatalog: async () => true,
+}));
 
 vi.mock("@/lib/localDb", () => ({
   getProviderConnectionById: mocks.getProviderConnectionById,
