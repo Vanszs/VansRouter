@@ -21,6 +21,7 @@ export default {
   category: "oauth",
   hasOAuth: true,
   transport: {
+    thinkingReplay: { protocol: "anthropic", recovery: "retry", captureInExecutor: true },
     baseUrl: "https://api.anthropic.com/v1/messages",
     format: "claude",
     urlSuffix: "?beta=true",

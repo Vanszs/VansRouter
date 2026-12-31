@@ -520,6 +520,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
       modelInfo: { provider, model, accountCount: providerAccountCount },
+      accountChanged: excludeConnectionIds.size > 0,
       credentials: refreshedCredentials,
       log,
       clientRawRequest,
